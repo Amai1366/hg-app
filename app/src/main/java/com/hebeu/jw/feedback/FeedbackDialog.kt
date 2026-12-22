@@ -79,7 +79,7 @@ internal fun FeedbackDialog(demo: Boolean, onDismiss: () -> Unit) {
         focus.clearFocus()
         val copied = runCatching {
             val clipboard = requireNotNull(context.getSystemService(ClipboardManager::class.java))
-            val clip = ClipData.newPlainText("河工教务问题反馈", draft.copyText())
+            val clip = ClipData.newPlainText("HUE助手问题反馈", draft.copyText())
             if (Build.VERSION.SDK_INT >= 33) {
                 clip.description.extras = PersistableBundle().apply {
                     putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)

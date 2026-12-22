@@ -144,7 +144,7 @@ internal fun ParcelPage(graph: ParcelGraph, viewModels: List<ParcelViewModel>, o
     }
 
     fun settings() {
-        if (!context.accessSettings()) message = "请在系统设置中搜索「通知使用权」，选择「河工教务 · 快递取件码」。"
+        if (!context.accessSettings()) message = "请在系统设置中搜索「通知使用权」，选择「HUE助手 · 快递取件码」。"
     }
 
     val cs = CampusTheme.colorScheme

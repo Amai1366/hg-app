@@ -133,7 +133,7 @@ internal fun validateArchive(
     candidate: UpdateApkIdentity,
     deviceSdk: Int,
 ) {
-    if (candidate.packageName != installed.packageName) throw UpdateFailure("安装包不是河工教务应用。")
+    if (candidate.packageName != installed.packageName) throw UpdateFailure("安装包不是HUE助手应用。")
     if (candidate.versionCode <= installed.versionCode || candidate.versionCode != metadata.versionCode.toLong() ||
         candidate.versionName != metadata.versionName) throw UpdateFailure("安装包版本与发布信息不符，或不是较新版本。")
     if (candidate.signerDigests.isEmpty() || installed.signerDigests.isEmpty() ||

@@ -1,18 +1,18 @@
-# v4 安装包对应源码
+# HUE助手 v5 安装包对应源码
 
-适用安装包：**1.2.0-open，versionCode 4**，发布标签 `v4`。最终签名 APK 的 SHA-256 见相同标签发布页及其校验清单。以下仅对应这个 APK，不对应旧版或未发布的主分支。
+适用安装包：**1.2.1-open，versionCode 5**，发布标签 `v5`。最终签名 APK 的 SHA-256 见相同标签发布页及其校验清单。以下仅对应这个 APK，不对应旧版或未发布的主分支。
 
 ## 获取这版源码：两份一起下载
 
-1. **应用源码、素材和构建脚本**：[v4 标签的源码树](https://github.com/Amai1366/hg-app/tree/v4) · [下载 v4 应用源码 ZIP](https://github.com/Amai1366/hg-app/archive/refs/tags/v4.zip)。其中包括本项目的修改、Gradle Wrapper 和两份原版 OCR 语言模型。
-2. **依赖源码配套包**：[下载 hg-v4-dependency-sources.zip](https://github.com/Amai1366/hg-app/releases/download/v4/hg-v4-dependency-sources.zip)。包含以下 87 个 Maven 源码包、各实际 AAR 原有的 Android 资源/清单和混淆配置、依赖所附法务文本、AndroidX graphics-path 的 C++/CMake、Tesseract 的生产源码和构建文件、OkHttp 的可编辑后缀表与生成工具。该配套包共 27,586,772 字节，SHA-256：`b80b34508a3462f38b27642d4b6a8316e1ecbdf22ee5f071dfb3668feb1f2e99`。两份源码均免费，不要求拥有 GitHub 账户；镜像分发 APK 时也应在下载按钮旁提供等效的源码入口。
+1. **应用源码、素材和构建脚本**：[v5 标签的源码树](https://github.com/Amai1366/hg-app/tree/v5) · [下载 v5 应用源码 ZIP](https://github.com/Amai1366/hg-app/archive/refs/tags/v5.zip)。其中包括本项目的修改、Gradle Wrapper 和两份原版 OCR 语言模型。
+2. **依赖源码配套包**：[下载 hg-v5-dependency-sources.zip](https://github.com/Amai1366/hg-app/releases/download/v5/hg-v5-dependency-sources.zip)。包含以下 87 个 Maven 源码包、各实际 AAR 原有的 Android 资源/清单和混淆配置、依赖所附法务文本、AndroidX graphics-path 的 C++/CMake、Tesseract 的生产源码和构建文件、OkHttp 的可编辑后缀表与生成工具。该配套包共 27,586,862 字节，SHA-256：`b913ad4757f206fbd96b4f7f03c7be3e94e0cce02d292b573d96562b8964a0a9`。两份源码均免费，不要求拥有 GitHub 账户；镜像分发 APK 时也应在下载按钮旁提供等效的源码入口。
 
 ## 自行构建和安装
 
-准备 JDK 17、Android SDK Platform 36、Build Tools 35.0.0，并按照 [README](README.md) 设置 SDK 位置。获取标签 `v4` 后，从仓库根目录运行：
+准备 JDK 17、Android SDK Platform 36、Build Tools 35.0.0，并按照 [README](README.md) 设置 SDK 位置。获取标签 `v5` 后，从仓库根目录运行：
 
 ```sh
-./gradlew :app:assembleRelease -PreleaseVersionCode=4 -PreleaseVersionName=1.2.0-open '-PupdateManifestUrls=https://github.com/Amai1366/hg-app/releases/latest/download/version.json,https://gitee.com/YJAmai/hg-app-releases/raw/master/version.json' '-PparcelGateways=[]' '-PserviceBaseUrl='
+./gradlew :app:assembleRelease -PreleaseVersionCode=5 -PreleaseVersionName=1.2.1-open '-PupdateManifestUrls=https://github.com/Amai1366/hg-app/releases/latest/download/version.json,https://gitee.com/YJAmai/hg-app-releases/raw/master/version.json' '-PparcelGateways=[]' '-PserviceBaseUrl='
 ```
 
 在 PowerShell 中用 `.\gradlew.bat` 代替 `./gradlew`。Gradle 首次运行会下载所声明的构建工具和库；这不是无需 SDK/网络的完整工具链镜像。产生 `app/build/outputs/apk/release/app-release-unsigned.apk`；若需安装，可用 Android Build Tools 的 `zipalign` 和 `apksigner` 以自己的密钥签名。自签名不能覆盖不同证书的已安装应用；请在独立设备/用户配置中测试，避免卸载造成数据丢失。发行私钥不属于源码。同样的源码不表示不同构建环境或签名可以生成逐字节相同的 APK。

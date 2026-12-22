@@ -155,12 +155,12 @@ fun MineScreen(
 
         CampusListSection(
             header = "帮助与关于",
-            footer = "河工教务 v${BuildConfig.VERSION_NAME} · 学生独立开发的非官方校园工具\n教务数据以学校官方发布为准",
+            footer = "HUE助手 v${BuildConfig.VERSION_NAME} · 学生独立开发的非官方校园工具\n教务数据以学校官方发布为准",
         ) {
             MineRow("使用帮助与隐私说明", "数据来源、权限与边界", null, "circle-help", JwIconTrack.NEUTRAL) { onOpenRoute(SettingsGroup.HELP.route) }
             MineRow("问题反馈", "功能问题、数据问题或改进建议", null, "message-square", JwIconTrack.NEUTRAL) { feedbackOpen = true }
             MineRow("诊断", "接口连通性与登录记录", null, "stethoscope", JwIconTrack.NEUTRAL) { onOpenRoute("diagnostics") }
-            MineRow("关于", "非官方声明、检查更新与开源致谢", "v${BuildConfig.VERSION_NAME}", "info", JwIconTrack.NEUTRAL) { onOpenRoute(SettingsGroup.ABOUT.route) }
+            MineRow("关于", "非官方声明、版本与许可", "v${BuildConfig.VERSION_NAME}", "info", JwIconTrack.NEUTRAL) { onOpenRoute(SettingsGroup.ABOUT.route) }
         }
         JwBottomSpacer()
     }

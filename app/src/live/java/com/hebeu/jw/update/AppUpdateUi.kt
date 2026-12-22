@@ -172,7 +172,7 @@ private class UpdateController(private val context: Context, private val scope: 
                 // Android's package installer validates and prompts; this app never silently installs.
                 val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .apply { clipData = ClipData.newUri(context.contentResolver, "河工教务更新包", uri) }
+                    .apply { clipData = ClipData.newUri(context.contentResolver, "HUE助手更新包", uri) }
                 context.startActivity(intent)
                 ui.value = UpdateUi(UpdateDialog.Ready(metadata, file, "请在系统安装界面确认；尚未确认安装结果。"),
                     summary = "已打开系统安装界面")

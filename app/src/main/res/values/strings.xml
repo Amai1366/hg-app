@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">河工教务</string>
+    <string name="app_name">HUE助手</string>
     <string name="widget_timetable_label">今日课表</string>
     <string name="widget_timetable_desc">在桌面查看今日课程、节次与教室</string>
     <string name="shortcut_widget">添加课表小组件</string>
@@ -12,7 +12,7 @@
     <string name="widget_week_sample">第 12 周 · 周三</string>
     <string name="widget_detail_sample">1-2节 · 教1-101 · 08:00</string>
     <string name="parcel_title">我的快递</string>
-    <string name="parcel_listener">河工教务 · 快递取件码</string>
+    <string name="parcel_listener">HUE助手 · 快递取件码</string>
     <string name="parcel_tile_label">取件码</string>
     <string name="shortcut_cainiao">菜鸟身份码</string>
     <string name="shortcut_cainiao_long">出示菜鸟取件身份码</string>

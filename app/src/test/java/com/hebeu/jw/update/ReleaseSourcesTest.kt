@@ -104,6 +104,17 @@ class ReleaseSourcesTest {
         assertEquals(1, hits)
     }
 
+    @Test fun giteeRawCdnIsOnlyAvailableToGiteeManifestRequests() {
+        val manifest = publicReleaseUrl(mirror)
+        val cdn = "https://raw.giteeusercontent.com/fixture/release-only/main/version.json"
+        assertEquals("raw.giteeusercontent.com", releaseRedirectTarget(manifest, manifest, cdn).host)
+        for (origin in listOf(stable, apkMirror, mirror.replace("/raw/", "/blob/"), mirror.replace("version.json", "data.json"))) {
+            val initial = publicReleaseUrl(origin)
+            assertThrows(UpdateFailure::class.java) { releaseRedirectTarget(initial, initial, cdn) }
+        }
+        assertThrows(UpdateFailure::class.java) { releaseRedirectTarget(manifest, manifest, cdn.replace(".com/", ".com.invalid/")) }
+    }
+
     @Test fun firstUsableSourceWinsAndBadArchiveCannotBypassDigest() = runBlocking {
         val sources = configuredUpdateSources("$stable,$mirror", "")
         val visits = mutableListOf<String>()

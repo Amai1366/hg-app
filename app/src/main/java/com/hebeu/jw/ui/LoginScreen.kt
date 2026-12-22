@@ -116,9 +116,9 @@ fun LoginScreen(vm: MainViewModel, state: AuthState.LoggedOut, onOpenParcels: ((
                 Column(Modifier.fillMaxWidth().padding(24.dp)) {
                     CampusIcon("graduation-cap", tint = cs.primary, size = 40.dp, contentDescription = null)
                     Spacer(Modifier.height(16.dp))
-                    Text("河工教务", style = CampusTheme.textStyles.largeTitle.copy(fontWeight = FontWeight.Bold), color = cs.onBackground)
+                    Text("HUE助手", style = CampusTheme.textStyles.largeTitle.copy(fontWeight = FontWeight.Bold), color = cs.onBackground)
                     Spacer(Modifier.height(4.dp))
-                    Text("河北工程大学教务平台", style = CampusTheme.textStyles.subhead, color = cs.onSurface)
+                    Text("河北工程大学校园服务 · 学生独立开发", style = CampusTheme.textStyles.subhead, color = cs.onSurface)
                 }
             }
             Spacer(Modifier.height(16.dp))

@@ -16,8 +16,8 @@ android {
         applicationId = "com.hebeu.jw"
         minSdk = 26
         targetSdk = 36
-        val releaseCode = providers.gradleProperty("releaseVersionCode").orNull ?: "2"
-        val releaseName = providers.gradleProperty("releaseVersionName").orNull ?: "1.1.0"
+        val releaseCode = providers.gradleProperty("releaseVersionCode").orNull ?: "5"
+        val releaseName = providers.gradleProperty("releaseVersionName").orNull ?: "1.2.1-open"
         versionCode = releaseCode.toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
             ?: error("releaseVersionCode must be a positive Android versionCode.")
         require(releaseName.length <= 64 && releaseName.matches(Regex("[0-9A-Za-z][0-9A-Za-z._+-]*"))) {

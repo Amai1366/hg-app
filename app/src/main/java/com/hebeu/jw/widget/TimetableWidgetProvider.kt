@@ -8,10 +8,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import com.hebeu.jw.MainActivity
 import com.hebeu.jw.R
 import com.hebeu.jw.data.model.PeriodClock
@@ -19,43 +23,51 @@ import com.hebeu.jw.data.model.SCHOOL_ZONE
 import com.hebeu.jw.notify.ReminderSession
 import com.hebeu.jw.notify.ReminderSnapshot
 import com.hebeu.jw.notify.ScheduleSnapshotStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.time.LocalDate
 import java.time.ZonedDateTime
+import java.util.concurrent.Executors
 
 /** 桌面课表小组件：显示今日课程；小尺寸显示下一节 / 上课中。 */
 class TimetableWidgetProvider : AppWidgetProvider() {
 
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        val app = context.applicationContext
-        appWidgetIds.forEach { updateWidget(app, appWidgetManager, it) }
-        scheduleNextTick(app)
-    }
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
+        refreshAsync(context)
 
-    override fun onAppWidgetOptionsChanged(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
-        appWidgetId: Int,
-        newOptions: android.os.Bundle,
-    ) {
-        updateWidget(context.applicationContext, appWidgetManager, appWidgetId)
-    }
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) =
+        refreshAsync(context)
 
-    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
-        super.onDeleted(context, appWidgetIds)
-        updateAll(context.applicationContext)
-    }
-
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        cancelTick(context.applicationContext)
-    }
+    override fun onDeleted(context: Context, ids: IntArray) = refreshAsync(context)
+    override fun onDisabled(context: Context) = refreshAsync(context)
 
     override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_TICK) updateAll(context.applicationContext)
-        if (intent.action == ACTION_PINNED) {
-            updateAll(context.applicationContext)
-            if (installedCount(context) > 0) Toast.makeText(context, "课表小组件已添加", Toast.LENGTH_SHORT).show()
+        when (intent.action) {
+            ACTION_TICK -> refreshAsync(context)
+            ACTION_PINNED -> refreshAsync(context, pinned = true)
+            else -> super.onReceive(context, intent)
+        }
+    }
+
+    private fun refreshAsync(context: Context, pinned: Boolean = false) {
+        val app = context.applicationContext
+        val result = goAsync()
+        refreshWorker.execute {
+            try {
+                // Read the *current* IDs, sizes and account snapshot inside this serial queue.
+                // A slow pre-logout update must not land after a completed post-logout refresh.
+                val count = refreshInstalled(app)
+                signalHostChange()
+                if (pinned && count > 0) Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(app, "课表小组件已添加", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: RuntimeException) {
+                Log.w("TimetableWidget", "Host refresh failed: ${e.javaClass.simpleName}")
+            } finally {
+                result.finish()
+            }
         }
     }
 
@@ -66,20 +78,28 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         private const val ACTION_PINNED = "com.hebeu.jw.action.WIDGET_PINNED"
         private const val TICK_REQUEST = 3002
 
+        // The launcher may finish binding long after the pin dialog was opened.
+        private val refreshWorker = Executors.newSingleThreadExecutor()
+        private val hostEvents = MutableStateFlow(0L)
+        val hostChanges = hostEvents.asStateFlow()
+        private fun signalHostChange() { hostEvents.value += 1 }
+
         private fun component(context: Context) = ComponentName(context, TimetableWidgetProvider::class.java)
 
-        fun installedCount(context: Context): Int = runCatching {
-            AppWidgetManager.getInstance(context).getAppWidgetIds(component(context)).size
-        }.getOrDefault(0)
+        suspend fun installedCount(context: Context): Int = withContext(Dispatchers.IO) {
+            runCatching { AppWidgetManager.getInstance(context).getAppWidgetIds(component(context)).size }.getOrDefault(-1)
+        }
 
-        fun requestPin(context: Context): Boolean = runCatching {
-            val manager = AppWidgetManager.getInstance(context)
-            if (!manager.isRequestPinAppWidgetSupported) return@runCatching false
-            val callback = PendingIntent.getBroadcast(context, 3003,
-                Intent(context, TimetableWidgetProvider::class.java).setAction(ACTION_PINNED),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            manager.requestPinAppWidget(component(context), null, callback)
-        }.getOrDefault(false)
+        suspend fun requestPin(context: Context): Boolean = withContext(Dispatchers.IO) {
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                if (!manager.isRequestPinAppWidgetSupported) return@runCatching false
+                val callback = PendingIntent.getBroadcast(context, 3003,
+                    Intent(context, TimetableWidgetProvider::class.java).setAction(ACTION_PINNED),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                manager.requestPinAppWidget(component(context), null, callback)
+            }.getOrDefault(false)
+        }
 
         fun openHome(context: Context): Boolean = runCatching {
             context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -89,11 +109,16 @@ class TimetableWidgetProvider : AppWidgetProvider() {
 
         fun updateAll(context: Context) {
             val app = context.applicationContext
-            val manager = AppWidgetManager.getInstance(app) ?: return
+            app.sendBroadcast(Intent(app, TimetableWidgetProvider::class.java).setAction(ACTION_TICK))
+        }
+
+        private fun refreshInstalled(app: Context): Int {
+            val manager = AppWidgetManager.getInstance(app) ?: return 0
             val ids = manager.getAppWidgetIds(ComponentName(app, TimetableWidgetProvider::class.java))
             ids.forEach { updateWidget(app, manager, it) }
             // 没有小组件时不再保留切换闹钟
             if (ids.isEmpty()) cancelTick(app) else scheduleNextTick(app)
+            return ids.size
         }
 
         /** 每五分钟以及上课、下课、跨天时更新；桌面刷新无需唤醒休眠设备。 */
@@ -138,20 +163,36 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         private fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val snapshot = ScheduleSnapshotStore.load(prefs)
-            val today = LocalDate.now(SCHOOL_ZONE)
+            val views = render(context, snapshot, LocalDate.now(SCHOOL_ZONE), manager.getAppWidgetOptions(widgetId))
+            manager.updateAppWidget(widgetId, views)
+        }
+
+        /** The launcher supplies a range across rotations, not the current widget height. */
+        internal fun render(context: Context, snapshot: ReminderSnapshot?, today: LocalDate, options: Bundle): RemoteViews {
             val week = snapshot?.takeIf { ScheduleSnapshotStore.inTerm(it, today) }?.let { ScheduleSnapshotStore.weekOn(it, today) }
             val sessions = snapshot?.let { ScheduleSnapshotStore.sessionsOn(it, today) }.orEmpty()
-
-            val options = manager.getAppWidgetOptions(widgetId)
-            val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
             val contentPi = openTimetablePendingIntent(context)
-
-            val views = if (minHeight in 1..150) {
+            fun forHeight(height: Int) = if (height <= 150) {
                 buildSmall(context, snapshot, week, today, sessions, contentPi)
             } else {
-                buildFull(context, snapshot, week, today, sessions, minHeight, contentPi)
+                buildFull(context, snapshot, week, today, sessions, height, contentPi)
             }
-            manager.updateAppWidget(widgetId, views)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                @Suppress("DEPRECATION")
+                val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+                    .orEmpty().filter { it.width.isFinite() && it.height.isFinite() && it.width > 0 && it.height > 0 }.distinct()
+                // Android supports at most 16 exact-size alternatives.
+                if (sizes.size in 1..16) {
+                    if (sizes.size == 1) return forHeight(sizes.single().height.toInt())
+                    return RemoteViews(sizes.associateWith { forHeight(it.height.toInt()) })
+                }
+            }
+            val min = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+            val max = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+            val landscape = min.takeIf { it > 0 } ?: max
+            val portrait = max.takeIf { it > 0 } ?: min
+            return if (landscape == portrait) forHeight(portrait)
+                else RemoteViews(forHeight(landscape), forHeight(portrait))
         }
 
         private fun buildSmall(
@@ -256,7 +297,6 @@ class TimetableWidgetProvider : AppWidgetProvider() {
 
             views.setViewVisibility(R.id.widget_empty, View.GONE)
             val maxRows = if (minHeight <= 0) 4 else ((minHeight - 56) / 40).coerceIn(2, 7)
-            val accentColor = ContextCompat.getColor(context, R.color.widget_accent)
             sessions.take(maxRows).forEach { s ->
                 val row = RemoteViews(context.packageName, R.layout.widget_timetable_row)
                 row.setTextViewText(R.id.widget_row_period, "${s.startPeriod}-${s.endPeriod}")
@@ -266,7 +306,6 @@ class TimetableWidgetProvider : AppWidgetProvider() {
                     s.teacher.takeIf { it.isNotBlank() },
                 ).joinToString(" · ").ifEmpty { "教室待定" }
                 row.setTextViewText(R.id.widget_row_room, roomAndTeacher)
-                row.setInt(R.id.widget_row_bar, "setBackgroundColor", accentColor)
                 views.addView(R.id.widget_rows, row)
             }
             if (sessions.size > maxRows) {

@@ -76,7 +76,7 @@ internal data class FeedbackDraft(
         val draft = normalized()
         require(draft.error() == null)
         return listOfNotNull(
-            "河工教务问题反馈",
+            "HUE助手问题反馈",
             "类别：${draft.category.label}",
             "描述：${draft.description}",
             draft.contact?.let { "联系方式：$it" },

@@ -14,6 +14,8 @@ private const val MAX_RELEASE_REDIRECTS = 4
 private val releaseOrigins = setOf("github.com", "raw.githubusercontent.com", "gitee.com")
 private val githubTargets = setOf("github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
 private val giteeTargets = setOf("gitee.com", "foruda.gitee.com")
+private const val GITEE_RAW_CDN = "raw.giteeusercontent.com"
+private val giteeRawManifestPath = Regex("""/[^/]+/[^/]+/raw/[^/]+/(?:[^/]+/)*version\.json""")
 
 internal data class ManifestSource(val url: HttpUrl, val publicRelease: Boolean)
 
@@ -48,7 +50,8 @@ internal fun releaseRedirectTarget(origin: HttpUrl, current: HttpUrl, location: 
     val trustedTargets = when (origin.host) {
         "github.com" -> githubTargets
         "raw.githubusercontent.com" -> setOf(origin.host)
-        "gitee.com" -> giteeTargets
+        // Raw repository JSON and release APK assets are served by separate CDNs.
+        "gitee.com" -> if (giteeRawManifestPath.matches(origin.encodedPath)) giteeTargets + GITEE_RAW_CDN else giteeTargets
         else -> reject()
     }
     if (!next.isHttps || next.port != 443 || next.username.isNotEmpty() || next.password.isNotEmpty() ||

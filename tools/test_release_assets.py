@@ -60,6 +60,18 @@ class UrlTest(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 r.asset_url(url)
 
+    def test_gitee_raw_cdn_is_scoped_to_original_manifest(self):
+        h = r.PublicRedirects()
+        raw = GITEE + "/raw/master/version.json"
+        cdn = "https://raw.giteeusercontent.com/example/release-only/master/version.json"
+        same = h.redirect_request(Request(raw), None, 302, "", {}, GITEE + "/next")
+        self.assertIsNotNone(h.redirect_request(same, None, 302, "", {}, cdn))
+        for origin in (STABLE, MIRROR, raw.replace("/raw/", "/blob/"), raw.replace("version.json", "data.json")):
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                h.redirect_request(Request(origin), None, 302, "", {}, cdn)
+        with self.assertRaises(ValueError):
+            h.redirect_request(Request(raw), None, 302, "", {}, cdn.replace(".com/", ".com.invalid/"))
+
     def test_redirect_provider_is_scoped_to_origin(self):
         h = r.PublicRedirects()
         start = Request(STABLE)

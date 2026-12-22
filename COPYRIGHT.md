@@ -1,6 +1,6 @@
 # 版权与许可
 
-Copyright © 2026 Amai（河工教务的原创部分）。
+Copyright © 2026 Amai（HUE助手的原创部分）。
 
 本项目作者以 **GNU General Public License, version 3 only（SPDX: GPL-3.0-only）** 授予其有权授予的原创源码和文档的使用、研究、修改与分发权利。详见仓库根目录 [LICENSE](LICENSE)。本软件不提供担保，具体以许可证为准。此处未授予针对闭源库的额外链接例外。
 

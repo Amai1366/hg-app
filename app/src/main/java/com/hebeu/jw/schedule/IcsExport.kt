@@ -13,14 +13,14 @@ object IcsExport {
     private val UTC = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'", Locale.US).withZone(ZoneOffset.UTC)
 
     data class Result(val content: String, val written: Int, val omitted: Int)
-    fun build(occurrences: List<Occurrence>, generatedAt: Long, calendarName: String = "河工教务课表"): String =
+    fun build(occurrences: List<Occurrence>, generatedAt: Long, calendarName: String = "HUE助手课表"): String =
         generate(occurrences, generatedAt, calendarName).content
 
-    fun generate(occurrences: List<Occurrence>, generatedAt: Long, calendarName: String = "河工教务课表"): Result {
+    fun generate(occurrences: List<Occurrence>, generatedAt: Long, calendarName: String = "HUE助手课表"): Result {
         val sb = StringBuilder()
         sb.appendLine("BEGIN:VCALENDAR")
         sb.appendLine("VERSION:2.0")
-        sb.appendLine("PRODID:-//HG JW//Timetable//ZH")
+        sb.appendLine("PRODID:-//HUE助手//Timetable//ZH")
         sb.appendLine("CALSCALE:GREGORIAN")
         sb.appendLine("METHOD:PUBLISH")
         sb.appendLine("X-WR-CALNAME:" + escape(calendarName))

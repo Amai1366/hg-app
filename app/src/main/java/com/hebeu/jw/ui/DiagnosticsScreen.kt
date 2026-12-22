@@ -85,7 +85,7 @@ fun DiagnosticsScreen(vm: MainViewModel, onBack: () -> Unit) {
 
 private fun buildReport(items: List<DiagItem>): String {
     val sb = StringBuilder()
-    sb.appendLine("河工教务 · 接口诊断报告")
+    sb.appendLine("HUE助手 · 接口诊断报告")
     sb.appendLine("时间：${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())}")
     sb.appendLine("结果：")
     items.forEach { i ->

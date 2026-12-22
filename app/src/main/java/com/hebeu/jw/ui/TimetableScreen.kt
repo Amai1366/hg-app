@@ -162,7 +162,7 @@ fun TimetableScreen(
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/calendar"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "河工教务课表")
+                putExtra(Intent.EXTRA_SUBJECT, "HUE助手课表")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, "导出课表日历"))

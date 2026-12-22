@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "hebeu-jw"
+rootProject.name = "HUE助手"
 include(":app")

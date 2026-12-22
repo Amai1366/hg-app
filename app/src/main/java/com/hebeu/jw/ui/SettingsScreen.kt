@@ -26,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +46,7 @@ import com.hebeu.jw.data.ServiceDirectory
 import com.hebeu.jw.data.ServiceEntry
 import com.hebeu.jw.data.SettingsGroup
 import com.hebeu.jw.data.repo.AuthState
-import com.hebeu.jw.feedback.AboutCredits
+import com.hebeu.jw.feedback.LegalNotices
 import com.hebeu.jw.feedback.FeedbackDialog
 import com.hebeu.jw.notify.ClassReminderManager
 import com.hebeu.jw.ui.adaptive.JwBottomSpacer
@@ -54,8 +56,9 @@ import com.hebeu.jw.ui.components.rememberConfirmation
 import com.hebeu.jw.ui.theme.JwText
 import com.hebeu.jw.update.CheckUpdateAction
 import com.hebeu.jw.widget.TimetableWidgetProvider
-import kotlinx.coroutines.delay
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.hebeu.jw.ui.kit.CampusSegmentedControl
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -86,20 +89,34 @@ fun SettingsScreen(
     val loggedIn = auth as? AuthState.LoggedIn
     val context = LocalContext.current
     val cs = CampusTheme.colorScheme
-    var widgetCount by remember { mutableIntStateOf(TimetableWidgetProvider.installedCount(context)) }
-    var widgetRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
-    var widgetStatus by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(widgetRequest) {
-        val previous = widgetRequest?.first ?: return@LaunchedEffect
-        repeat(12) {
-            widgetCount = TimetableWidgetProvider.installedCount(context)
-            if (widgetCount > previous) {
-                widgetStatus = "已添加到桌面"
-                return@LaunchedEffect
-            }
-            delay(500)
+    val widgetScope = rememberCoroutineScope()
+    var widgetCount by remember { mutableIntStateOf(-1) }
+    var widgetCheck by remember { mutableIntStateOf(0) }
+    var pinBusy by remember { mutableStateOf(false) }
+    var widgetRequest by rememberSaveable { mutableStateOf<Int?>(null) }
+    var widgetStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    val hostChange by TimetableWidgetProvider.hostChanges.collectAsStateWithLifecycle()
+    LaunchedEffect(group, hostChange, widgetCheck) {
+        if (group != null && group != SettingsGroup.WIDGET) return@LaunchedEffect
+        widgetCount = TimetableWidgetProvider.installedCount(context)
+        if (widgetRequest?.let { widgetCount > it } == true) {
+            widgetRequest = null
+            widgetStatus = "已添加到桌面"
+        } else if (widgetCount == 0 && widgetStatus == "已添加到桌面") widgetStatus = null
+    }
+    var widgetSyncStatus by remember { mutableStateOf<String?>(null) }
+    var widgetSyncing by remember { mutableStateOf(false) }
+    fun syncWidget(force: Boolean) {
+        if (widgetSyncing) return
+        widgetSyncing = true
+        widgetSyncStatus = "正在同步本学期课表…"
+        vm.syncWidgetTimetable(force) {
+            widgetSyncing = false
+            widgetSyncStatus = it
         }
-        widgetStatus = "尚未检测到新组件。如果桌面没有弹出确认，请使用下方手动添加。"
+    }
+    LaunchedEffect(group) {
+        if (group == SettingsGroup.WIDGET && !vm.hasCurrentWidgetSnapshot()) syncWidget(false)
     }
     var cacheInfo by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var feedbackOpen by remember { mutableStateOf(false) }
@@ -162,8 +179,7 @@ fun SettingsScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                widgetCount = TimetableWidgetProvider.installedCount(context)
-                if (widgetRequest?.let { widgetCount > it.first } == true) widgetStatus = "已添加到桌面"
+                widgetCheck++
                 val exactNow = vm.canScheduleExactReminders()
                 if (exactNow != canExact) {
                     canExact = exactNow
@@ -342,24 +358,45 @@ fun SettingsScreen(
 
         if (show(SettingsGroup.WIDGET)) CampusListSection(
             header = "桌面小组件",
-            footer = "手动添加：长按桌面空白处 → 小组件（或桌面插件）→ 河工教务 → 今日课表。扩大组件即可显示当天课程列表。",
+            footer = "手动添加：长按桌面空白处 → 小组件（或桌面插件）→ HUE助手 → 今日课表。扩大组件即可显示当天课程列表。",
         ) {
             CampusListRow(
                 title = "今日课表",
-                subtitle = if (widgetCount > 0) "已添加 $widgetCount 个 · 小尺寸显示下一节 / 上课中" else "桌面查看今日课程 · 尚未添加",
+                subtitle = when {
+                    widgetCount < 0 -> "桌面查看今日课程 · 正在查询桌面状态"
+                    widgetCount == 0 -> "桌面查看今日课程 · 尚未添加"
+                    else -> "已添加 $widgetCount 个 · 小尺寸显示下一节 / 上课中"
+                },
             )
-            CampusListButton("添加到桌面", onClick = {
-                val before = TimetableWidgetProvider.installedCount(context)
-                widgetRequest = null
-                if (TimetableWidgetProvider.requestPin(context)) {
-                    widgetStatus = "已向系统桌面发送添加请求，等待确认。"
-                    widgetRequest = before to System.nanoTime()
-                } else widgetStatus = "当前桌面不支持此添加方式，请手动添加。"
+            CampusListButton(if (pinBusy) "正在请求桌面…" else if (widgetRequest != null) "重新请求添加" else "添加到桌面", onClick = {
+                if (!pinBusy) {
+                    pinBusy = true
+                    widgetStatus = "正在联系系统桌面…"
+                    widgetScope.launch {
+                        try {
+                            val before = TimetableWidgetProvider.installedCount(context)
+                            if (TimetableWidgetProvider.requestPin(context)) {
+                                widgetRequest = before.takeIf { it >= 0 }
+                                widgetStatus = "请在系统桌面确认添加。如未弹出窗口，请使用下方手动添加。"
+                                widgetCheck++
+                                // Do not queue a second system prompt on a double tap.
+                                delay(1500)
+                            } else {
+                                widgetRequest = null
+                                widgetStatus = "桌面未接受添加请求，请手动添加。"
+                            }
+                        } finally {
+                            pinBusy = false
+                        }
+                    }
+                }
             })
             widgetStatus?.let { CampusListRow("添加状态", subtitle = it) }
             CampusListButton("前往桌面手动添加", onClick = {
                 if (!TimetableWidgetProvider.openHome(context)) Toast.makeText(context, "请按系统 Home 键返回桌面", Toast.LENGTH_SHORT).show()
             })
+            CampusListRow("课表数据", subtitle = widgetSyncStatus ?: if (vm.hasCurrentWidgetSnapshot()) "已有本机课表，添加后即可显示。" else "尚未同步课表，组件会提示打开应用。")
+            CampusListButton("重新同步课表", onClick = { syncWidget(true) })
         }
 
         if (show(SettingsGroup.PICKUP)) CampusListSection(header = "取件平台") {
@@ -367,7 +404,7 @@ fun SettingsScreen(
                 CampusListRow("演示模式", subtitle = "演示版仅模拟打开身份码，不提供系统磁贴，也不会启动外部应用。")
             } else {
                 CampusListRow("快捷设置磁贴", subtitle = "下拉系统快捷设置，点编辑，将「取件码」拖到已启用区域。点按磁贴打开最近选择的取件平台。")
-                CampusListRow("桌面快捷方式", subtitle = "长按河工教务图标，选择取件平台。支持的桌面可以把快捷方式拖到桌面。")
+                CampusListRow("桌面快捷方式", subtitle = "长按HUE助手图标，选择取件平台。支持的桌面可以把快捷方式拖到桌面。")
             }
             CampusListButton("打开我的快递", onClick = { onOpenEntry(ServiceDirectory.byId("parcels")!!) })
         }
@@ -413,14 +450,14 @@ fun SettingsScreen(
             CampusListRow("问题反馈", subtitle = "由你确认发送，不自动上传账号、诊断日志或截图", chevron = true, onClick = { feedbackOpen = true })
         }
         if (show(SettingsGroup.ABOUT)) {
-            CampusListSection(header = "关于河工教务") {
+            CampusListSection(header = "关于HUE助手") {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("学生独立开发 · 非官方校园工具", style = JwText.cardTitle(), color = cs.onSurface)
                     Text(
-                        "本软件由河北工程大学学生独立开发，为非官方校园工具，与学校官方无隶属关系。采用非官方对接方式获取相关数据，并非学校发布或运行的官方应用。",
+                        "HUE助手是河北工程大学学生独立开发的校园综合服务软件，非学校官方应用。软件通过非官方对接方式获取相关数据，不代表学校。",
                         style = JwText.body(), color = cs.onSurface,
                     )
                     Text(
@@ -434,8 +471,8 @@ fun SettingsScreen(
                 CheckUpdateAction()
                 DetailRow("数据来源", "河北工程大学教务平台 · 正方 V9")
                 DetailRow("接口地址", com.hebeu.jw.data.remote.JwClient.BASE)
+                LegalNotices()
             }
-            AboutCredits(demo = vm.isDemo())
         }
 
         if (show(SettingsGroup.ACCOUNT)) CampusListSection {

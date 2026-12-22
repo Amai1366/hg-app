@@ -34,12 +34,14 @@ import com.hebeu.jw.data.repo.AuthState
 import com.hebeu.jw.data.repo.DiagItem
 import com.hebeu.jw.data.repo.RefreshInterval
 import com.hebeu.jw.data.repo.schoolDate
+import com.hebeu.jw.notify.ScheduleSnapshotStore
 import com.hebeu.jw.parcel.ParcelSummary
 import com.hebeu.jw.power.PowerUiState
 import com.hebeu.jw.schedule.Occurrence
 import com.hebeu.jw.schedule.ScheduleEdit
 import com.hebeu.jw.schedule.ScheduleResolver
 import com.hebeu.jw.todo.TodoItem
+import com.hebeu.jw.widget.TimetableWidgetProvider
 import java.time.LocalDate
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -1012,6 +1014,40 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val week = state.currentWeek ?: return
         container.reminders.saveSnapshot(schedule, schedule.term, week,
             state.updatedAt, state.weekEstimated || state.termInfo?.termEstimated != false, _scheduleEdits.value)
+    }
+
+    fun hasCurrentWidgetSnapshot(): Boolean = ScheduleSnapshotStore.load(prefs)?.let {
+        ScheduleSnapshotStore.inTerm(it, schoolDate(System.currentTimeMillis()))
+    } == true
+
+    /** Do not rely on the user visiting Home/Timetable first, or on enabling reminder notifications. */
+    fun syncWidgetTimetable(force: Boolean, onResult: (String) -> Unit) = launchAccount {
+        if (auth.state.value !is AuthState.LoggedIn) {
+            onResult("请先登录，再同步课表。")
+            return@launchAccount
+        }
+        try {
+            val term = loadCurrentTerms(force).current
+            val result = repo.getSchedule(term, force)
+            publishSchedule(term, result)
+            val snapshot = ScheduleSnapshotStore.load(prefs)
+            val today = schoolDate(System.currentTimeMillis())
+            if (force && result is LoadResult.Ok) {
+                // Re-send even if the saved snapshot was identical (e.g. recovering from a host failure).
+                TimetableWidgetProvider.updateAll(container.appContext)
+            }
+            onResult(when {
+                result is LoadResult.Err -> "课表同步失败，请检查网络后重试。"
+                _home.value.term != term || _home.value.currentWeek == null -> "暂时无法确认本学期的教学周，请打开课表核对。"
+                snapshot == null || snapshot.termKey != term.key || !ScheduleSnapshotStore.inTerm(snapshot, today) -> "暂时没有本学期有效的课表数据，请打开课表核对。"
+                result is LoadResult.Ok && result.fromCache -> "已使用本机缓存的课表。"
+                else -> "已同步本学期课表。"
+            })
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            onResult("课表同步失败，请检查网络后重试。")
+        }
     }
 
     fun setClassReminderEnabled(enabled: Boolean) {

@@ -4,6 +4,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.activity.compose.setContent
 import com.hebeu.jw.parcel.IdentityResult
 import com.hebeu.jw.parcel.ParcelPlatform
@@ -17,6 +20,7 @@ import androidx.activity.enableEdgeToEdge
 class MainActivity : ComponentActivity() {
     private val openTab = MutableStateFlow<Pair<String, Long>?>(null)
     private var widgetPinRequested = false
+    private var widgetPinJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -39,8 +43,11 @@ class MainActivity : ComponentActivity() {
         super.onPostResume()
         if (!widgetPinRequested) return
         widgetPinRequested = false
-        if (!TimetableWidgetProvider.requestPin(this)) {
-            Toast.makeText(this, "请长按桌面空白处 → 小组件 → 河工教务 · 今日课表", Toast.LENGTH_LONG).show()
+        if (widgetPinJob?.isActive == true) return
+        widgetPinJob = lifecycleScope.launch {
+            if (!TimetableWidgetProvider.requestPin(this@MainActivity)) {
+                Toast.makeText(this@MainActivity, "请长按桌面空白处 → 小组件 → HUE助手 · 今日课表", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

@@ -188,7 +188,7 @@ private fun SplashScreen(message: String, onCancel: (() -> Unit)? = null) {
                 CampusIcon("graduation-cap", tint = CampusTheme.colorScheme.onPrimary, size = 40.dp, contentDescription = null)
             }
             Spacer(Modifier.height(16.dp))
-            Text("河工教务", style = CampusTheme.textStyles.titleLarge, color = CampusTheme.colorScheme.onBackground)
+            Text("HUE助手", style = CampusTheme.textStyles.titleLarge, color = CampusTheme.colorScheme.onBackground)
             Spacer(Modifier.height(6.dp))
             Text(message, style = CampusTheme.textStyles.footnote, color = CampusTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))

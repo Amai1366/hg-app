@@ -25,6 +25,9 @@ GITEE_CDNS = {"gitee.com", "foruda.gitee.com"}
 REPO = r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*"
 
 
+GITEE_RAW_MANIFEST = re.compile(r"/" + REPO + r"/raw/[^/]+/(?:[^/]+/)*version\.json")
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -101,7 +104,7 @@ def manifest_url(url):
     u = checked_url(url)
     if u.hostname == "github.com" and re.fullmatch(r"/" + REPO + r"/releases/latest/download/version\.json", u.path):
         return url
-    require(u.hostname == "gitee.com" and re.fullmatch(r"/" + REPO + r"/raw/[^/]+/(?:[^/]+/)*version\.json", u.path),
+    require(u.hostname == "gitee.com" and GITEE_RAW_MANIFEST.fullmatch(u.path),
             "use GitHub latest version.json or the actual Gitee raw branch version.json link")
     return url
 
@@ -168,12 +171,18 @@ class PublicRedirects(HTTPRedirectHandler):
     max_redirections = 4
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        origin = getattr(req, "release_origin", checked_url(req.full_url, query=True).hostname)
+        initial = checked_url(req.full_url, query=True)
+        origin = getattr(req, "release_origin", initial.hostname)
+        is_raw_manifest = getattr(req, "gitee_raw_manifest",
+                                  initial.hostname == "gitee.com" and bool(GITEE_RAW_MANIFEST.fullmatch(initial.path)))
         dest = checked_url(newurl, query=True).hostname
         allowed = GH_CDNS if origin == "github.com" else GITEE_CDNS if origin == "gitee.com" else {origin}
+        if origin == "gitee.com" and is_raw_manifest:
+            allowed = allowed | {"raw.giteeusercontent.com"}
         require(dest in allowed, "refused cross-host download redirect")
         target = super().redirect_request(req, fp, code, msg, headers, newurl)
         target.release_origin = origin
+        target.gitee_raw_manifest = is_raw_manifest
         return target
 
 

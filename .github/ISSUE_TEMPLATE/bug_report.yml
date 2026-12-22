@@ -1,5 +1,5 @@
-name: 软件问题反馈
-description: 使用非敏感、可复现的步骤反馈问题
+name: HUE助手问题反馈
+description: 反馈 HUE助手的软件问题；学校教务数据若有误，请向学校官方渠道核实。
 title: "[Bug] "
 labels: ["bug"]
 body:
@@ -13,7 +13,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: 应用版本
+      label: HUE助手版本
       placeholder: "1.2.0-open"
     validations:
       required: true

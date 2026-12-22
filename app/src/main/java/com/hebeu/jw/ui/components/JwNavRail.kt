@@ -80,12 +80,12 @@ fun JwNavRail(
                 Modifier.size(44.dp).clip(CampusTheme.shapes.medium).background(cs.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                CampusIcon("graduation-cap", tint = cs.onPrimary, size = 24.dp, contentDescription = "河工教务")
+                CampusIcon("graduation-cap", tint = cs.onPrimary, size = 24.dp, contentDescription = "HUE助手")
             }
             if (expanded) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "河工教务",
+                    "HUE助手",
                     style = CampusTheme.textStyles.footnote,
                     color = cs.onSurfaceVariant,
                     maxLines = 1,
