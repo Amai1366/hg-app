@@ -1,0 +1,32 @@
+name: 软件问题反馈
+description: 使用非敏感、可复现的步骤反馈问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私确认
+      options:
+        - label: 我已移除学号、姓名、联系方式、账号、宿舍号、真实课表和成绩截图、日志中的令牌等敏感信息。
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      placeholder: "1.2.0-open"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 问题及复现步骤
+      description: 建议使用离线演示或合成数据说明；不要提交个人数据。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: false

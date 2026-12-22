@@ -1,0 +1,63 @@
+# Android Studio and machine-local settings
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+.DS_Store
+Thumbs.db
+
+# Build outputs and local caches
+.gradle/
+.kotlin/
+__pycache__/
+*.py[cod]
+build/
+out/
+/dist/
+*.apk
+*.aab
+*.apks
+*.idsig
+*.hprof
+*.log
+
+# Local signing configuration
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+parcel-gateways.local.json
+service-base-url.local.txt
+.env
+.env.*
+
+# Temporary snapshots, data captures and review artifacts
+/_backup*/
+/research/
+/验收测试/
+/docs/screenshots/
+/.shots/
+/.artifacts/
+*.bak
+*.tmp
+
+# Additional private/local material: never commit
+*.p12
+*.pfx
+*.pem
+*.key
+*.der
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+/.claude/
+/.worktrees/
+/captures/
+/private/
+/signing/
+/release-local/
+/.env.local

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="notification_accent">#FF8FB4FF</color>
+
+    <color name="widget_bg">#FF1C1C1E</color>
+    <color name="widget_text">#FFF5F5F7</color>
+    <color name="widget_muted">#FF9CA3AF</color>
+    <color name="widget_divider">#FF2F3237</color>
+    <color name="widget_accent">#FF8FB4FF</color>
+    <color name="widget_accent_bg">#FF1E3A6B</color>
+    <color name="widget_accent_text">#FFA9C6FF</color>
+</resources>

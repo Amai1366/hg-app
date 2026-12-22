@@ -1,0 +1,311 @@
+package com.hebeu.jw.widget
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.view.View
+import android.widget.RemoteViews
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import com.hebeu.jw.MainActivity
+import com.hebeu.jw.R
+import com.hebeu.jw.data.model.PeriodClock
+import com.hebeu.jw.data.model.SCHOOL_ZONE
+import com.hebeu.jw.notify.ReminderSession
+import com.hebeu.jw.notify.ReminderSnapshot
+import com.hebeu.jw.notify.ScheduleSnapshotStore
+import java.time.LocalDate
+import java.time.ZonedDateTime
+
+/** 桌面课表小组件：显示今日课程；小尺寸显示下一节 / 上课中。 */
+class TimetableWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        val app = context.applicationContext
+        appWidgetIds.forEach { updateWidget(app, appWidgetManager, it) }
+        scheduleNextTick(app)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle,
+    ) {
+        updateWidget(context.applicationContext, appWidgetManager, appWidgetId)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        updateAll(context.applicationContext)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        cancelTick(context.applicationContext)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_TICK) updateAll(context.applicationContext)
+        if (intent.action == ACTION_PINNED) {
+            updateAll(context.applicationContext)
+            if (installedCount(context) > 0) Toast.makeText(context, "课表小组件已添加", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    companion object {
+        private val WEEKDAY_CN = listOf("一", "二", "三", "四", "五", "六", "日")
+        private const val PREFS = "jw_prefs"
+        private const val ACTION_TICK = "com.hebeu.jw.action.WIDGET_TICK"
+        private const val ACTION_PINNED = "com.hebeu.jw.action.WIDGET_PINNED"
+        private const val TICK_REQUEST = 3002
+
+        private fun component(context: Context) = ComponentName(context, TimetableWidgetProvider::class.java)
+
+        fun installedCount(context: Context): Int = runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetIds(component(context)).size
+        }.getOrDefault(0)
+
+        fun requestPin(context: Context): Boolean = runCatching {
+            val manager = AppWidgetManager.getInstance(context)
+            if (!manager.isRequestPinAppWidgetSupported) return@runCatching false
+            val callback = PendingIntent.getBroadcast(context, 3003,
+                Intent(context, TimetableWidgetProvider::class.java).setAction(ACTION_PINNED),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            manager.requestPinAppWidget(component(context), null, callback)
+        }.getOrDefault(false)
+
+        fun openHome(context: Context): Boolean = runCatching {
+            context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+
+        fun updateAll(context: Context) {
+            val app = context.applicationContext
+            val manager = AppWidgetManager.getInstance(app) ?: return
+            val ids = manager.getAppWidgetIds(ComponentName(app, TimetableWidgetProvider::class.java))
+            ids.forEach { updateWidget(app, manager, it) }
+            // 没有小组件时不再保留切换闹钟
+            if (ids.isEmpty()) cancelTick(app) else scheduleNextTick(app)
+        }
+
+        /** 每五分钟以及上课、下课、跨天时更新；桌面刷新无需唤醒休眠设备。 */
+        private fun scheduleNextTick(context: Context) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val now = ZonedDateTime.now(SCHOOL_ZONE)
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val snapshot = ScheduleSnapshotStore.load(prefs)
+            val nextMs = nextWidgetRefresh(snapshot, now)
+            val intent = Intent(context, TimetableWidgetProvider::class.java).setAction(ACTION_TICK)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                TICK_REQUEST,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+            runCatching {
+                if (canExact) {
+                    am.setExact(AlarmManager.RTC, nextMs, pi)
+                } else {
+                    am.set(AlarmManager.RTC, nextMs, pi)
+                }
+            }.onFailure {
+                runCatching { am.set(AlarmManager.RTC, nextMs, pi) }
+            }
+        }
+
+        private fun cancelTick(context: Context) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(context, TimetableWidgetProvider::class.java).setAction(ACTION_TICK)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                TICK_REQUEST,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            ) ?: return
+            am.cancel(pi)
+            pi.cancel()
+        }
+
+        private fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val snapshot = ScheduleSnapshotStore.load(prefs)
+            val today = LocalDate.now(SCHOOL_ZONE)
+            val week = snapshot?.takeIf { ScheduleSnapshotStore.inTerm(it, today) }?.let { ScheduleSnapshotStore.weekOn(it, today) }
+            val sessions = snapshot?.let { ScheduleSnapshotStore.sessionsOn(it, today) }.orEmpty()
+
+            val options = manager.getAppWidgetOptions(widgetId)
+            val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            val contentPi = openTimetablePendingIntent(context)
+
+            val views = if (minHeight in 1..150) {
+                buildSmall(context, snapshot, week, today, sessions, contentPi)
+            } else {
+                buildFull(context, snapshot, week, today, sessions, minHeight, contentPi)
+            }
+            manager.updateAppWidget(widgetId, views)
+        }
+
+        private fun buildSmall(
+            context: Context,
+            snapshot: com.hebeu.jw.notify.ReminderSnapshot?,
+            week: Int?,
+            today: LocalDate,
+            sessions: List<ReminderSession>,
+            contentPi: PendingIntent,
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_timetable_small)
+            views.setOnClickPendingIntent(R.id.widget_small_root, contentPi)
+            val weekdayText = "周" + WEEKDAY_CN.getOrElse(today.dayOfWeek.value - 1) { "" }
+            val weekText = week?.takeIf { it > 0 }?.let { "第 $it 周 · $weekdayText" + if (snapshot?.estimated == true) "（待核对）" else "" } ?: weekdayText
+
+            when {
+                snapshot == null -> {
+                    views.setTextViewText(R.id.widget_small_label, "课表小组件")
+                    views.setTextViewText(R.id.widget_small_week, weekText)
+                    views.setTextViewText(R.id.widget_small_title, "尚未同步课表")
+                    views.setTextViewText(R.id.widget_small_detail, "打开应用查看课表")
+                }
+                week == null -> {
+                    views.setTextViewText(R.id.widget_small_label, "课表待更新")
+                    views.setTextViewText(R.id.widget_small_week, weekdayText)
+                    views.setTextViewText(R.id.widget_small_title, "不在已同步学期范围内")
+                    views.setTextViewText(R.id.widget_small_detail, "点按打开课表，同步当前学期")
+                }
+                sessions.isEmpty() -> {
+                    views.setTextViewText(R.id.widget_small_label, "今日课表")
+                    views.setTextViewText(R.id.widget_small_week, weekText)
+                    views.setTextViewText(R.id.widget_small_title, if (snapshot.estimated) "今日课程待核对" else "今天没有课")
+                    views.setTextViewText(R.id.widget_small_detail, if (snapshot.estimated) "打开课表核对周次和实践课" else "好好休息，或去空闲教室自习")
+                }
+                else -> {
+                    val nowMin = PeriodClock.nowMinutes()
+                    val next = sessions.firstOrNull { PeriodClock.hasTimes(it.startPeriod, it.endPeriod) && PeriodClock.endMin(it.endPeriod) > nowMin }
+                    val untimed = sessions.firstOrNull { !PeriodClock.hasTimes(it.startPeriod, it.endPeriod) }
+                    if (next == null && untimed != null) {
+                        views.setTextViewText(R.id.widget_small_label, "课程时间待核对")
+                        views.setTextViewText(R.id.widget_small_week, weekText)
+                        views.setTextViewText(R.id.widget_small_title, untimed.name)
+                        views.setTextViewText(R.id.widget_small_detail, "第 ${untimed.startPeriod}-${untimed.endPeriod} 节 · 未配置作息")
+                    } else if (next == null) {
+                        views.setTextViewText(R.id.widget_small_label, "今日课表")
+                        views.setTextViewText(R.id.widget_small_week, weekText)
+                        views.setTextViewText(R.id.widget_small_title, "今天的课已上完")
+                        views.setTextViewText(R.id.widget_small_detail, "共 ${sessions.size} 节 · 明天见")
+                    } else {
+                        val inClass = PeriodClock.startMin(next.startPeriod) in 1..nowMin
+                        views.setTextViewText(R.id.widget_small_label, if (inClass) "上课中" else "下一节")
+                        views.setTextViewText(R.id.widget_small_week, weekText)
+                        views.setTextViewText(R.id.widget_small_title, next.name)
+                        val time = PeriodClock.timeText(PeriodClock.startMin(next.startPeriod))
+                        val detail = listOfNotNull(
+                            "${next.startPeriod}-${next.endPeriod}节",
+                            next.room.ifBlank { "教室待定" },
+                            time.takeIf { it.isNotEmpty() },
+                        ).joinToString(" · ")
+                        views.setTextViewText(R.id.widget_small_detail, detail)
+                    }
+                }
+            }
+            return views
+        }
+
+        private fun buildFull(
+            context: Context,
+            snapshot: com.hebeu.jw.notify.ReminderSnapshot?,
+            week: Int?,
+            today: LocalDate,
+            sessions: List<ReminderSession>,
+            minHeight: Int,
+            contentPi: PendingIntent,
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_timetable)
+            views.setOnClickPendingIntent(R.id.widget_root, contentPi)
+            val weekdayText = "周" + WEEKDAY_CN.getOrElse(today.dayOfWeek.value - 1) { "" }
+            val title = week?.takeIf { it > 0 }?.let { "第 $it 周 · $weekdayText" + if (snapshot?.estimated == true) "（待核对）" else "" } ?: weekdayText
+            views.setTextViewText(R.id.widget_title, title)
+            views.setTextViewText(R.id.widget_sub, if (snapshot == null || week == null) "待同步" else "共 ${sessions.size} 节")
+            views.removeAllViews(R.id.widget_rows)
+
+            if (snapshot == null) {
+                views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
+                views.setTextViewText(R.id.widget_empty, "尚未同步课表，点按打开应用")
+                views.setViewVisibility(R.id.widget_more, View.GONE)
+                return views
+            }
+            if (week == null) {
+                views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
+                views.setTextViewText(R.id.widget_empty, "不在已同步学期范围内，点按更新")
+                views.setViewVisibility(R.id.widget_more, View.GONE)
+                return views
+            }
+            if (sessions.isEmpty()) {
+                views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
+                views.setTextViewText(R.id.widget_empty, if (snapshot.estimated) "今日课程待核对" else "今天没有课")
+                views.setViewVisibility(R.id.widget_more, View.GONE)
+                return views
+            }
+
+            views.setViewVisibility(R.id.widget_empty, View.GONE)
+            val maxRows = if (minHeight <= 0) 4 else ((minHeight - 56) / 40).coerceIn(2, 7)
+            val accentColor = ContextCompat.getColor(context, R.color.widget_accent)
+            sessions.take(maxRows).forEach { s ->
+                val row = RemoteViews(context.packageName, R.layout.widget_timetable_row)
+                row.setTextViewText(R.id.widget_row_period, "${s.startPeriod}-${s.endPeriod}")
+                row.setTextViewText(R.id.widget_row_name, s.name)
+                val roomAndTeacher = listOfNotNull(
+                    s.room.takeIf { it.isNotBlank() },
+                    s.teacher.takeIf { it.isNotBlank() },
+                ).joinToString(" · ").ifEmpty { "教室待定" }
+                row.setTextViewText(R.id.widget_row_room, roomAndTeacher)
+                row.setInt(R.id.widget_row_bar, "setBackgroundColor", accentColor)
+                views.addView(R.id.widget_rows, row)
+            }
+            if (sessions.size > maxRows) {
+                views.setViewVisibility(R.id.widget_more, View.VISIBLE)
+                views.setTextViewText(R.id.widget_more, "还有 ${sessions.size - maxRows} 节 · 点按查看完整课表")
+            } else {
+                views.setViewVisibility(R.id.widget_more, View.GONE)
+            }
+            return views
+        }
+
+        private fun openTimetablePendingIntent(context: Context): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_TIMETABLE)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            return PendingIntent.getActivity(
+                context,
+                3001,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+    }
+}
+
+internal fun nextWidgetRefresh(snapshot: ReminderSnapshot?, now: ZonedDateTime): Long {
+    val schoolNow = now.withZoneSameInstant(SCHOOL_ZONE)
+    val today = schoolNow.toLocalDate()
+    val nowMillis = schoolNow.toInstant().toEpochMilli()
+    val regularRefresh = schoolNow.plusMinutes(5).toInstant().toEpochMilli()
+    val midnight = today.plusDays(1).atStartOfDay(SCHOOL_ZONE).toInstant().toEpochMilli()
+    val periodRanges = snapshot?.let { ScheduleSnapshotStore.sessionsOn(it, today) }.orEmpty()
+        .map { it.startPeriod to it.endPeriod }
+    val nextBoundary = periodRanges
+        .flatMap { listOf(PeriodClock.startMin(it.first), PeriodClock.endMin(it.second)) }
+        .filter { it in 1 until 24 * 60 }
+        .map { today.atTime(it / 60, it % 60).atZone(SCHOOL_ZONE).toInstant().toEpochMilli() }
+        .filter { it > nowMillis }
+        .minOrNull()
+    return minOf(regularRefresh, midnight, nextBoundary ?: Long.MAX_VALUE)
+}
