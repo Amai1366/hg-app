@@ -6,15 +6,20 @@ HUE 助手是河北工程大学学生 Amai 独立开发的 Android 校园综合�
 
 本项目为学生自研、非官方项目，不代表河北工程大学，也未获得学校官方授权或背书。教务、成绩、考试及缴费信息始终以学校和服务商的官方平台为准。
 
-- [GitHub 源码（主仓库）](https://github.com/Amai1366/hg-app)
-- [Gitee 源码（国内镜像）](https://gitee.com/YJAmai/hg-app)
-- [GitHub 安装包](https://github.com/Amai1366/hg-app/releases) · [Gitee 安装包](https://gitee.com/YJAmai/hg-app-releases/releases)
+## 下载安装（最新版 v13）
 
-> **版本说明：** 当前公开源码为 v13（1.2.9-open-source）。正式签名 APK 仍为 v5（1.2.1-open）；下列功能介绍以 v13 源码和离线演示为准，尚不能通过 v5 安装包获得所有新功能。v13 个人预览不属于公开发行。
+**[⬇ 国内直接下载 APK（Gitee）](https://gitee.com/YJAmai/hg-app-releases/releases/download/v13/hg-13-a60a4f92a7ec20bde7c643d9f9d38d8fb9736117958b40fb1cecf9cc9cdeca61.apk)** · [GitHub 直接下载 APK](https://github.com/Amai1366/hg-app/releases/download/v13/hg-13-a60a4f92a7ec20bde7c643d9f9d38d8fb9736117958b40fb1cecf9cc9cdeca61.apk)
+
+Android 8.0+，大小 48.3 MB。手机浏览器打开链接、下载 APK、确认系统安装即可，不需要自己编译或下载源码 ZIP；此前正式版可覆盖安装，不需卸载。若系统询问，请仅为可信的下载来源允许安装。
+
+- [Gitee 发行说明（国内推荐）](https://gitee.com/YJAmai/hg-app-releases/releases/tag/v13) · [GitHub 发行说明](https://github.com/Amai1366/hg-app/releases/tag/v13)
+- [GitHub 源码（主仓库）](https://github.com/Amai1366/hg-app) · [Gitee 源码（国内镜像）](https://gitee.com/YJAmai/hg-app)
+
+> **版本说明：** 当前正式签名 APK 为 v13（1.2.9-open，versionCode 13），已验证从 v5 覆盖升级及冷启动。公开版与个人预览的素材、包名、签名不同；个人预览不属于公开发行。
 
 ## 你可以用它做什么
 
-| 场景 | v13 公开源码功能 |
+| 场景 | v13 正式版功能 |
 | :--- | :--- |
 | 每天出门前 | 首页汇总当日课表、下一节课、近期考试和待办；可调整首页模块、快捷入口、主题和动效。 |
 | 上课与调课 | 查看周课表、手动补课和停课；同步可靠的教务变化，核对教室、考试或时间调整；官方数据不足时明确提示。 |
@@ -74,7 +79,7 @@ Android 8.0 及以上。正式安装包仅从上方 Releases 获取；同一发�
 
 macOS/Linux 下使用 `./gradlew`。Demo 使用合成数据，离线运行，不需要真实教务账号或访问校园网络。可在确认序列号后的专用演示模拟器上运行 `python tools/smoke_demo.py <模拟器序列号> --reset-demo --section pet --evidence`（会清空所选演示应用数据）。
 
-v13 公共源码快照已完成 Demo 444/444、Debug 449/449 单元测试，共 893 次全部通过，两个变体 Lint 均为零错误；真实教务、品牌手机桌面与后台、第三方网络服务仍需要进一步联测。单元测试通过并不代表全部真机功能已经验证。
+v13 已完成 Demo 444/444、Debug 449/449、Release 442/442 单元测试，共 1335 次全部通过，15 项发版工具测试通过，全部变体 Lint 零错误；Android 15 专用模拟器正式 v5→v13 覆盖升级和冷启动通过；真实教务、品牌手机桌面与后台、第三方网络服务仍需要进一步联测。单元测试通过并不代表全部真机功能已经验证。
 
 正式发版参阅 [发行流程](docs/RELEASING.md)。禁止将签名私钥、账号、真实数据或私有素材加入 Git。
 

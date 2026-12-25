@@ -1,4 +1,24 @@
-# HUE助手 v5 安装包对应源码
+# HUE 助手 v13 安装包对应源码
+
+**1.2.9-open（versionCode 13）**，源码精确提交 `5d9acfff3c7b4e84d958aef58b5df7063ecb8fc5`，GitHub 标签 `v13`。APK 48,315,870 字节，SHA-256 `a60a4f92a7ec20bde7c643d9f9d38d8fb9736117958b40fb1cecf9cc9cdeca61`。
+
+获取两份源码（普通用户只需 APK）：
+1. [GitHub v13 应用源码](https://github.com/Amai1366/hg-app/tree/v13) · [Gitee 对应提交](https://gitee.com/YJAmai/hg-app/tree/5d9acfff3c7b4e84d958aef58b5df7063ecb8fc5)。
+2. [GitHub 对应依赖源码 ZIP](https://github.com/Amai1366/hg-app/releases/download/v13/hg-v13-dependency-sources.zip) · [Gitee 对应依赖源码 ZIP](https://gitee.com/YJAmai/hg-app-releases/releases/download/v13/hg-v13-dependency-sources.zip)。32,904,264 字节，SHA-256 `4706ab519b4266bd4837534f031f7637ed9e33778e328863f024451f1302119d`。包含原已核验依赖、ZXing Core 3.5.3 源码 JAR 与构建 POM、许可/NOTICE，及 Three.js 0.187.0 npm 源包与固定锁文件完整性证明。
+
+实际 releaseRuntimeClasspath / SDK 依赖清单 127 项，其中 89 个有实际制品哈希，逐项与源码配套包清单吻合。KuroCat 改编源码和构建脚本、MIT 许可、Three.js 固定版本由应用源码包含，见 [tools/kurocat-pet](tools/kurocat-pet/README.md)。OCR 语言模型和原生依赖保持已核验原版本。APK 经逐项验证包含开源伙伴素材、必要许可、20 个原生库与两份语言模型；不包含本机私有角色图、未获授权的宿舍联网查询实现、密钥、个人数据。
+
+正式构建：
+
+```sh
+./gradlew :app:assembleRelease -PreleaseVersionCode=13 -PreleaseVersionName=1.2.9-open '-PupdateManifestUrls=https://github.com/Amai1366/hg-app/releases/latest/download/version.json,https://gitee.com/YJAmai/hg-app-releases/raw/master/version.json' '-PparcelGateways=[]' '-PserviceBaseUrl='
+```
+
+JDK 17，Android SDK 36、固定 Gradle Wrapper。自建 APK 使用自己的签名证书，不能覆盖不同签名的正式版。生产私钥不随源码分发。配套 ZIP 中 README 和 SHA256SUMS 提供详细依赖、构建及校验说明。
+
+---
+
+## 以下为历史 v5 安装包对应源码记录
 
 适用安装包：**1.2.1-open，versionCode 5**，发布标签 `v5`。最终签名 APK 的 SHA-256 见相同标签发布页及其校验清单。以下仅对应这个 APK，不对应旧版或未发布的主分支。
 
