@@ -54,6 +54,7 @@ data class ReminderSnapshot(
     val editsApplied: Boolean = false,
     val coverageStart: Long? = null,
     val coverageEnd: Long? = null,
+    val studyDays: List<Long> = emptyList(),
 )
 
 object ScheduleSnapshotStore {

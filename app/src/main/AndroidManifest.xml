@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
+    <!-- 仅用于检测并拉起官方易校园，不读取其任何数据 -->
+    <queries>
+        <package android:name="cn.com.yunma.school.app" />
+    </queries>
+
     <application
         android:name=".JwApp"
         android:enableOnBackInvokedCallback="true"
@@ -19,6 +24,16 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.HeJiao"
         android:usesCleartextTraffic="false">
+        <receiver
+            android:name=".todo.TaskReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".notify.ClassReminderReceiver"
             android:exported="false">
@@ -49,6 +64,12 @@
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
+            <intent-filter android:label="导入群通知">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

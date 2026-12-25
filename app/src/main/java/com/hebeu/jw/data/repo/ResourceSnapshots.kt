@@ -72,7 +72,14 @@ internal fun checkedSchedule(raw: String, term: Term): ScheduleData {
     if (schedule.sessions.size != normal.size || schedule.practical.size != (practical?.size ?: 0)) {
         throw ResponseFormatException("课表含无法识别的课程")
     }
-    return schedule
+    val partial = root.text("partialForChanges","hasMore","partial").let { it.equals("true",true) || it=="1" } ||
+        (root.text("totalPage","totalPages").toIntOrNull() ?: 1)>1 ||
+        (root.text("totalCount","totalResult").toIntOrNull() ?: 0)>normal.size+practical.orEmpty().size
+    val declared=root.text("totalCount","totalResult","total").toIntOrNull()
+    val completeCount=root.text("officialRowCountChecked")=="true" ||
+        (declared!=null && declared==normal.size+practical.orEmpty().size)
+    return schedule.copy(partialForChanges=partial || (declared!=null && declared>normal.size+practical.orEmpty().size),
+        officialRowCountChecked=completeCount)
 }
 
 internal fun checkedRooms(raw: String): List<FreeRoom> {
@@ -141,7 +148,7 @@ private val SCHEDULE_KEYS = setOf(
 )
 
 internal fun scheduleSnapshot(raw: String, term: Term): String {
-    checkedSchedule(raw, term)
+    val checked = checkedSchedule(raw, term)
     val root = objectOf(raw)
     fun courses(key: String) = (root[key] as? JsonArray)?.map {
         JsonObject((it as JsonObject).filterKeys { key -> key in SCHEDULE_KEYS })
@@ -149,6 +156,8 @@ internal fun scheduleSnapshot(raw: String, term: Term): String {
     return buildJsonObject {
         put("xnm", term.xnm)
         put("xqm", term.xqm)
+        if (checked.partialForChanges) put("partialForChanges", true)
+        if (checked.officialRowCountChecked) put("officialRowCountChecked", true)
         put("kbList", JsonArray(courses(if (root["kbList"] != null) "kbList" else "items")))
         put("sjkList", JsonArray(courses("sjkList")))
     }.toString()

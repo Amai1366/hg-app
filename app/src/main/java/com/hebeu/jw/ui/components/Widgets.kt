@@ -1,8 +1,10 @@
 package com.hebeu.jw.ui.components
 
-import com.hebeu.jw.ui.kit.isDark
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,7 +13,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -30,14 +31,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,6 +56,7 @@ import com.hebeu.jw.ui.kit.CampusIcon
 import com.hebeu.jw.ui.kit.CampusListCard
 import com.hebeu.jw.ui.kit.CampusDefaults
 import com.hebeu.jw.ui.kit.CampusTheme
+import com.hebeu.jw.ui.kit.LocalCampusTranslucent
 
 /* ------------------------------------------------------------------ 动效 */
 
@@ -74,9 +74,17 @@ fun Modifier.jwPressable(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val reduce = campusReduceMotion()
+    val glass = LocalCampusTranslucent.current
     val scale by animateFloatAsState(
-        targetValue = if (pressed && !reduce) 0.975f else 1f,
-        animationSpec = tween(durationMillis = if (pressed) 75 else 125),
+        targetValue = if (enabled && pressed && !reduce) {
+            if (glass) .955f else .975f
+        } else 1f,
+        animationSpec = when {
+            reduce -> snap()
+            pressed -> tween(90)
+            glass -> spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+            else -> tween(125)
+        },
         label = "press-scale",
     )
     return this
@@ -355,16 +363,9 @@ fun JwGlassCapsule(
     contentPadding: Dp = 6.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val cs = CampusTheme.colorScheme
-    val shape = RoundedCornerShape(percent = 50)
-    val translucent = com.hebeu.jw.ui.kit.LocalCampusTranslucent.current
-    val shadowColor = if (cs.isDark) Color.Black.copy(alpha = 0.4f) else Color(0xFF155BD0).copy(alpha = 0.14f)
     Row(
         modifier
-            .shadow(if (translucent) 12.dp else 0.dp, shape, ambientColor = shadowColor, spotColor = shadowColor)
-            .clip(shape)
-            .background(cs.surface.copy(alpha = if (!translucent) 1f else if (cs.isDark) 0.88f else 0.94f))
-            .border(1.dp, Color.White.copy(alpha = if (!translucent) 0f else if (cs.isDark) 0.14f else 0.72f), shape)
+            .campusGlassCapsule(corner = 50.dp)
             .padding(horizontal = contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         content = content,

@@ -1,0 +1,3 @@
+# Optional rendering QA only (not runtime or bundle dependencies)
+playwright==1.64.0
+Pillow==12.3.0

@@ -41,6 +41,7 @@ import com.hebeu.jw.ui.kit.CampusTabItem
 import androidx.compose.material3.Text
 import com.hebeu.jw.ui.kit.CampusIcon
 import com.hebeu.jw.ui.kit.CampusTheme
+import com.hebeu.jw.ui.kit.LocalCampusTranslucent
 
 /** 侧栏单项高度与间距固定，滑动指示器才能按固定步长定位。 */
 private val RailItemHeight = 64.dp
@@ -63,13 +64,14 @@ fun JwNavRail(
 ) {
     val cs = CampusTheme.colorScheme
     val expanded = layout.isExpanded
-    val reduce = campusReduceMotion()
+    val glass = LocalCampusTranslucent.current
+    val reduce = campusReduceMotion() || !glass
     Row(modifier.fillMaxHeight()) {
         Column(
             modifier = Modifier
                 .width(layout.railWidth)
                 .fillMaxHeight()
-                .background(cs.surface.copy(alpha = 0.9f))
+                .background(cs.surface.copy(alpha = if (glass) .94f else 1f))
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Left))
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp, vertical = 14.dp),
@@ -111,8 +113,7 @@ fun JwNavRail(
                         .offset(y = indicatorOffset)
                         .fillMaxWidth()
                         .height(RailItemHeight)
-                        .clip(CampusTheme.shapes.medium)
-                        .background(cs.primaryContainer.copy(alpha = 0.55f)),
+                        .campusGlassCapsule(corner = 18.dp, selected = true),
                 )
                 Column(Modifier.fillMaxWidth()) {
                     tabs.forEachIndexed { index, item ->
@@ -120,6 +121,7 @@ fun JwNavRail(
                         val tint = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
                         val weight by animateFloatAsState(
                             targetValue = if (selected) 1f else 0f,
+                            animationSpec = if (reduce) snap() else spring(stiffness = Spring.StiffnessMedium),
                             label = "rail-weight",
                         )
                         Column(

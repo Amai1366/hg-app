@@ -40,6 +40,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.hebeu.jw.AppContainer
 import com.hebeu.jw.update.AppUpdateHost
 import com.hebeu.jw.data.MainPage
+import com.hebeu.jw.data.ServiceDirectory
 import com.hebeu.jw.data.KEY_LEGACY_TAB_INDEX
 import com.hebeu.jw.data.KEY_MAIN_ROUTE
 import com.hebeu.jw.data.LegacyNavTarget
@@ -99,6 +100,8 @@ fun AppRoot(
         factory = viewModelFactory { initializer { MainViewModel(container) } },
     )
     val auth by vm.authState.collectAsStateWithLifecycle()
+    val archiveBusy by vm.archiveBusy.collectAsStateWithLifecycle()
+    var hideArchiveNotice by remember(archiveBusy, (auth as? AuthState.LoggedIn)?.username) { mutableStateOf(false) }
     val prefs = container.prefs
     val context = LocalContext.current
     val onOpenParcels = remember(context) {
@@ -119,6 +122,7 @@ fun AppRoot(
                 AuthState.Exiting -> SplashScreen("正在退出登录…")
                 is AuthState.LoggedIn -> MainScaffold(
                     vm = vm,
+                    petOwner = a,
                     openTab = openTab,
                     onOpenParcels = onOpenParcels,
                     onOpenIdentity = { identityChooser = true },
@@ -142,6 +146,17 @@ fun AppRoot(
                         }
                     }
                 }
+            }
+
+            if (archiveBusy && auth is AuthState.LoggedIn && !hideArchiveNotice) {
+                AlertDialog(
+                    onDismissRequest = { hideArchiveNotice = true },
+                    title = { Text("正在恢复备份") },
+                    text = { Text("恢复结束前，暂不可修改待办、课表、首页布局、伙伴或学习资料。可关闭提示继续查看；若退出账号，将停止后续类别，已经开始的写入可能完成。") },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton({ hideArchiveNotice = true }) { Text("继续查看") }
+                    },
+                )
             }
 
             if (identityChooser) {
@@ -209,6 +224,7 @@ private fun SplashScreen(message: String, onCancel: (() -> Unit)? = null) {
 @Composable
 private fun MainScaffold(
     vm: MainViewModel,
+    petOwner: AuthState.LoggedIn,
     openTab: StateFlow<Pair<String, Long>?>? = null,
     onOpenParcels: (() -> Unit)? = null,
     onOpenIdentity: () -> Unit,
@@ -223,6 +239,13 @@ private fun MainScaffold(
     val tabRequests = openTab ?: remember { MutableStateFlow<Pair<String, Long>?>(null) }
     val tabRequest by tabRequests.collectAsStateWithLifecycle()
     val tabStateHolder = rememberSaveableStateHolder()
+    val petSeen = remember(vm, petOwner.username, petOwner.demo) {
+        vm.foregroundPetCues(petOwner.username, petOwner.demo)
+    }
+    val activity = androidx.activity.compose.LocalActivity.current
+    androidx.lifecycle.compose.LifecycleStartEffect(vm, activity) {
+        onStopOrDispose { if (activity?.isChangingConfigurations != true) petSeen.clear() }
+    }
     val context = LocalContext.current
     val prefs = vm.prefs
     var listMode by remember { mutableStateOf(prefs.getBoolean("timetable_list_mode", false)) }
@@ -254,6 +277,7 @@ private fun MainScaffold(
                 "home", "timetable", "study", "campus", "mine" -> goTab(d.route)
                 "parcels" -> onOpenParcels?.invoke()
                 "parcel_identity" -> onOpenIdentity()
+                ServiceDirectory.ID_CAMPUS_CARD -> com.hebeu.jw.card.launchYixiaoyuan(context)
                 "todo_new" -> {
                     vm.requestNewTodo(homework = true)
                     nav.push("todo_new")
@@ -304,6 +328,9 @@ private fun MainScaffold(
         val req = tabRequest ?: return@LaunchedEffect
         val route = req.first
         when {
+            route.startsWith("todo-alert/") -> vm.taskFromAlert(route)?.let { id ->
+                goTab("study"); vm.openTodo(id); nav.push("todos")
+            }
             route.startsWith("power-alert/") -> {
                 val username = (vm.authState.value as? AuthState.LoggedIn)?.username
                 if (username != null && vm.powerController.acceptsAlert(username, route.substringAfter('/'))) {
@@ -325,6 +352,7 @@ private fun MainScaffold(
                 goTab("mine")
                 nav.push("settings")
             }
+            route == ServiceDirectory.ID_CAMPUS_CARD -> goTab("campus") // Legacy external intents must not launch another app on their own.
             route == "parcels" -> onOpenParcels?.invoke()
             else -> nav.push(route)
         }
@@ -384,6 +412,7 @@ private fun MainScaffold(
                     onListModeChange = ::setTimetableMode,
                     onOpenSettings = { nav.push(SettingsGroup.APPEARANCE.route) },
                     onOpenCalendar = { nav.push("calendar") },
+                    onSharedTime = { nav.push("free_time") },
                     onNewTodo = { course ->
                         vm.requestNewTodo(course)
                         nav.push("todo_new")
@@ -416,6 +445,7 @@ private fun MainScaffold(
                 )
                 else -> HomeScreen(
                     vm = vm,
+                    petSeen = petSeen,
                     onOpenRoute = { if (it in MAIN_ROUTES) goTab(it) else nav.push(it) },
                     onOpenNotice = { openNotice(it) },
                     onOpenEntry = ::openEntry,
@@ -430,10 +460,16 @@ private fun MainScaffold(
     val secondaryRoute: @Composable (String) -> Unit = { route ->
         val group = SettingsGroup.entries.firstOrNull { it.route == route }
         when (route) {
-            "assistant" -> AssistantScreen(vm.assistant, onBack = { nav.pop() }, onOpen = ::openEntry)
+            "assistant" -> AssistantScreen(vm.assistant, vm, prefs = vm.prefs, onBack = { nav.pop() }, onOpen = ::openEntry,
+                onLocalRoute = { r -> if (r in setOf("todos", "changes", "rooms", "rooms_gap", "study_review")) nav.push(r) })
             "grades" -> GradesScreen(vm, onBack = { nav.pop() })
             "exams" -> ExamsScreen(vm, onBack = { nav.pop() })
-            "campus_card" -> CampusCardScreen(vm.card, onBack = { nav.pop() })
+            "changes" -> ChangesScreen(vm, onBack = { nav.pop() })
+            "free_time" -> SharedFreeTimeScreen(vm, onBack = { nav.pop() })
+            "rooms_gap" -> RoomsScreen(vm, onBack = { nav.pop() }, onOpenWeb = { p, t -> openWeb(p, t) }, presetStudyGap = true,
+                onOpenTask = { id -> if (vm.todos.value.any { it.id == id && !it.done }) { vm.openTodo(id); nav.push("todos") } })
+            "study_review" -> StudyReviewScreen(vm, onBack = { nav.pop() }, onTasks = { nav.push("todos") })
+            "campus_card" -> LaunchedEffect(Unit) { goTab("campus") } // Old restored navigation stack.
             "profile" -> ProfileScreen(vm, onBack = { nav.pop() })
             "progress" -> ProgressScreen(vm, onBack = { nav.pop() }, onOpenWeb = { p, t -> openWeb(p, t) })
             "rooms" -> RoomsScreen(vm, onBack = { nav.pop() }, onOpenWeb = { p, t -> openWeb(p, t) })
@@ -450,6 +486,7 @@ private fun MainScaffold(
                 vm = vm,
                 onBack = { nav.pop() },
                 onOpenDiagnostics = { nav.push("diagnostics") },
+                onOpenChanges = { nav.push("changes") },
                 glassOn = glassOn,
                 onGlassChange = onGlassChange,
                 themeMode = themeMode,
@@ -475,7 +512,8 @@ private fun MainScaffold(
         }
     }
 
-    CompositionLocalProvider(LocalJwLayout provides layout) {
+    val petProfile = com.hebeu.jw.ui.pet.rememberPetProfile(prefs, petOwner.username, petOwner.demo, vm::allowLocalWrite)
+    CompositionLocalProvider(LocalJwLayout provides layout, com.hebeu.jw.ui.pet.LocalPetProfile provides petProfile) {
         CampusNavHost(nav) { route ->
             val isMain = route in MAIN_ROUTES
             when {

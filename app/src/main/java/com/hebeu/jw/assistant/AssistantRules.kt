@@ -41,14 +41,32 @@ internal data class Draft(
     val homework: Boolean = false,
     val periods: IntRange? = null,
     val room: String = "",
+    val note: String = "",
+    val bring: Boolean = false,
+    val studyMinutes: Int = 0,
+    val reschedule: com.hebeu.jw.todo.TodoItem? = null,
+    val lesson: com.hebeu.jw.todo.LessonLink? = null,
+    val courseName: String = "",
+    val notice: Boolean = false,
+    val dateNeedsReview: Boolean = false,
+    val timeNeedsReview: Boolean = false,
+    val remindMinutes: Int? = null,
 ) {
-    val dueAt get() = date?.atTime(time ?: LocalTime.of(23, 59))?.atZone(SCHOOL_ZONE)?.toInstant()?.toEpochMilli()
+    val dueAt get() = if (timeNeedsReview && time == null) null
+        else date?.atTime(time ?: LocalTime.of(23, 59))?.atZone(SCHOOL_ZONE)?.toInstant()?.toEpochMilli()
     val destination get() = if (periods == null) Source.TASKS else Source.CLASSES
     fun validate(now: LocalDateTime): String? = when {
         title.isBlank() || title.length > 60 || room.length > 40 -> "请提供 1 至 60 字的标题，地点最多 40 字。"
         periods != null && (date == null || periods.first !in 1..12 || periods.last !in periods.first..12 || time != null) ->
             "补课需要日期和第 1 至 12 节内的连续节次。"
+        studyMinutes>0 && (time==null || date==null) -> "学习时段需要明确的日期和时间。"
+        dateNeedsReview && date == null -> "原文的日期需要核对，请填写完整年月日。"
+        timeNeedsReview && time == null -> "原文的钟点不明确，请核对后填写截止时间。"
         time != null && date == null -> "请写明日期，例如明天 15:00。"
+        remindMinutes != null && (!notice || remindMinutes !in listOf(10,30,120,1440) || date == null || time == null) ->
+            "系统提醒需要明确的截止日期、时间及提前量。"
+        remindMinutes != null && date != null && time != null && !date.atTime(time).minusMinutes(remindMinutes.toLong()).isAfter(now) ->
+            "所选提醒时间已过，请缩短提前量或关闭系统提醒。"
         date != null && date.atTime(time ?: LocalTime.MAX) < now.withSecond(0).withNano(0) -> "时间已过，请指定未来的日期和时间。"
         else -> null
     }
@@ -103,6 +121,45 @@ internal object AssistantRules {
         }
     }
 
+    /** A proposal is not a write action. Keep general questions/other domains available to the model. */
+    fun dayPlan(q: String, today: LocalDate, last: DayPlanRequest? = null): DayPlanRequest? {
+        val text = q.trim().replace(" ", "").trimEnd('？', '?', '。', '！', '!')
+        if (privateQuestion(text) || Regex("添加|新建|新增|记下|提醒我|写入|记到|加入|加到|帮我记|保存|打卡|补课到|不要规划").containsMatchIn(text)) return null
+        val token = datePattern.find(text)?.value
+        if (last != null && (token == null || date(token,today)==last.day) && !command.containsMatchIn(text)) {
+            if (text in listOf("重新规划","重新安排","没做完","任务没完成","重新排一下")) return last
+            if (text in listOf("重置计划","取消避让")) return last.copy(part=DayPart.ALL,reserved=emptyList())
+            if (Regex("懒觉|有事|出去|聚餐|吃饭|留出|空出|避开|不排|别排|没空|不方便|开会").containsMatchIn(text)) {
+                val range = reserved(text)
+                if (range != null) return last.copy(part=DayPart.ALL,reserved=(last.reserved+listOf(range)).distinct().takeLast(16))
+            }
+        }
+        val planVerb = Regex("规划|计划|复习安排|学习安排|怎么(?:安排|过|规划|复习|备考)|如何(?:安排|复习|备考)|怎样(?:安排|复习|备考)|安排(?:一下|下)|给我安排|帮我安排").containsMatchIn(text)
+        val multiDay = (token == null && Regex("[本这下]周").containsMatchIn(text)) ||
+            Regex("一周|全周|整周|每天|每周|每个周|未来.{0,3}天").containsMatchIn(text) || datePattern.findAll(text).count() > 1
+        if (multiDay || Regex("培养(?:方案|计划)|职业|旅游|旅行|预算|留学|项目|健身|运动|论文|购物|饮食|开会|会议|聚餐|看病|面试").containsMatchIn(text)) return null
+        val quickFollow = last != null && Regex("""^(?:那|那么|改成|换成|换到|只看|只要|只排|重点看)?(?:${datePattern.pattern})?(?:的)?(?:上午|下午|傍晚|晚上|晚间|早上|早晨|早自习|复习计划|复习)?(?:呢|吧|试试)?$""").matches(text) &&
+            (token != null || Regex("上午|下午|晚上|晚间|傍晚|早上|早晨|早自习|复习").containsMatchIn(text))
+        if (!quickFollow && (!planVerb || token == null && !Regex("复习计划|学习计划|备考计划|一天|今天|今日|明日|明天|当日").containsMatchIn(text))) return null
+        // Explicit multi-event or timed appointments must keep the existing confirmation flow.
+        if (command.containsMatchIn(text) && (clock.containsMatchIn(text) || periods.containsMatchIn(text)) && !studyPlan(text)) return null
+        val target = when {
+            token != null -> date(token,today)
+            "明日" in text -> today.plusDays(1)
+            quickFollow -> last.day
+            else -> today
+        }
+        val part = when {
+            Regex("上午|明早|早上|早晨|早自习").containsMatchIn(text) -> DayPart.MORNING
+            "下午" in text -> DayPart.AFTERNOON
+            Regex("晚上|晚间|明晚|今晚|傍晚").containsMatchIn(text) -> DayPart.EVENING
+            quickFollow -> last.part
+            else -> DayPart.ALL
+        }
+        return DayPlanRequest(target, part, Regex("备考|复习").containsMatchIn(text) || quickFollow && last.review,
+            last?.takeIf { quickFollow && it.day == target }?.reserved.orEmpty())
+    }
+
     private fun parseTime(match: MatchResult, token: String?): LocalTime {
         val (_, hour, min, zh) = match.destructured
         val n = "零一二三四五六七八九十"
@@ -116,6 +173,31 @@ internal object AssistantRules {
         if (marker in listOf("下午", "晚上", "傍晚", "晚") && h in 1..11 || marker == "中午" && h in 1..5) h += 12
         if (marker == "凌晨" && h == 12) h = 0
         return LocalTime.of(h, min.toIntOrNull() ?: if (zh == "半") 30 else zh.removeSuffix("分").toIntOrNull() ?: 0)
+    }
+
+    fun noticeDraft(text: String, today: LocalDate): Draft = NoticeDeadline.draft(text, today, ::date)
+
+    private fun reserved(text: String): IntRange? {
+        val hits = clock.findAll(text).toList()
+        if (hits.size == 2) {
+            val first = parseTime(hits[0],null)
+            var end = parseTime(hits[1],null)
+            if (hits[1].groupValues[1].isEmpty() && first.hour>=12 && end.hour in 1..11) end=end.plusHours(12)
+            require(end > first)
+            return first.toSecondOfDay()/60 until end.toSecondOfDay()/60
+        }
+        return when {
+            Regex("懒觉|不早起|不喜欢早起|上午|早上").containsMatchIn(text) -> 0 until 720
+            "下午" in text -> 720 until 1080
+            Regex("晚上|晚间|傍晚").containsMatchIn(text) -> 1080 until 1440
+            else -> null
+        }
+    }
+
+    fun wakeMinute(memory: String): Int {
+        if (Regex("不早起|不喜欢早起|上午不排").containsMatchIn(memory)) return 720
+        val hit = clock.findAll(memory).firstOrNull { memory.substring(it.range.last+1).trimStart().startsWith("起床") }
+        return runCatching { hit?.let { parseTime(it,null).toSecondOfDay()/60+30 } }.getOrNull() ?: 0
     }
 
     fun parse(q: String, now: LocalDateTime, previous: Query? = null): Intent {

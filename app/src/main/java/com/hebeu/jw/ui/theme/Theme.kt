@@ -10,8 +10,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.ColorScheme
 import com.hebeu.jw.ui.kit.CampusTheme
 
-/** 学校蓝作为动态配色种子（保留原品牌识别，深浅两套由 校园 生成器推导）。 */
-val SchoolKeyColor = Color(0xFF155BD0)
+/** HUE 的静湖蓝绿，取图书馆窗边树影的色调，保留清晰的交互识别。 */
+val SchoolKeyColor = Color(0xFF326C65)
 
 /**
  * 课程块配色：浅底深字 / 深底浅字各一套，保证「文字压色块」对比度 ≥ 4.5:1。
@@ -94,30 +94,50 @@ fun jwSemanticColors(): JwSemanticColors =
     if (CampusTheme.colorScheme.isDark) SemanticDark else SemanticLight
 
 /**
- * 保留 校园 的语义色和主题过渡，收敛大面积背景的色偏。
- *
- * 收敛后的灰度只有两级：主文字（onSurface）与次文字（onSurfaceVariant）；
- * outlineVariant 只画分割线，不承载文字。
+ * 图书馆窗边的手账：象牙纸、微绿的窗光、安静的蓝绿墨水与褪色书签。
+ * 深色保留同一组色相而不是简单反转；课程与语义色仍由独立色板表达。
+ * outlineVariant 仅用于分隔；输入框的 outline 与正文色各自保留足够对比度。
  */
 internal fun ColorScheme.campusColors(): ColorScheme {
-    val paper = if (isDark) Color(0xFF1C1C1E) else Color.White
-    val canvas = if (isDark) Color(0xFF0B0B0D) else Color(0xFFF5F5F7)
-    val ink = if (isDark) Color(0xFFF5F5F7) else Color(0xFF1D1D1F)
-    val muted = if (isDark) Color(0xFFA1A1A6) else Color(0xFF6E6E73)
-    val accent = if (isDark) Color(0xFF86B9FF) else SchoolKeyColor
+    val dark = isDark
+    val paper = if (dark) Color(0xFF1C2925) else Color(0xFFFFFEFB)
+    val canvas = if (dark) Color(0xFF101C18) else Color(0xFFF1F5F1)
+    val ink = if (dark) Color(0xFFE4EEE7) else Color(0xFF263631)
+    val muted = if (dark) Color(0xFFACC2B6) else Color(0xFF54645C)
+    val accent = if (dark) Color(0xFFA2D8C9) else SchoolKeyColor
     return copy(
-        primary = accent, onPrimary = if (isDark) Color(0xFF002C61) else Color.White,
-        primaryContainer = if (isDark) Color(0xFF17375C) else Color(0xFFE5F0FF),
+        primary = accent,
+        onPrimary = if (dark) Color(0xFF16382F) else Color.White,
+        primaryContainer = if (dark) Color(0xFF274A42) else Color(0xFFDEEEE8),
         onPrimaryContainer = accent,
-        background = canvas, onBackground = ink, surface = paper, onSurface = ink,
-        surfaceVariant = if (isDark) Color(0xFF2A2A2E) else Color(0xFFEEF0F4),
-        surfaceContainerLowest = if (isDark) canvas else paper,
-        surfaceContainerLow = if (isDark) paper else canvas,
-        surfaceContainer = if (isDark) Color(0xFF222225) else Color(0xFFF5F5F7),
-        surfaceContainerHigh = if (isDark) Color(0xFF2A2A2E) else Color(0xFFEEF0F4),
-        surfaceContainerHighest = if (isDark) Color(0xFF323236) else Color(0xFFE6E8ED),
+        // Tonal buttons and controls should not fall back to Material's default purple.
+        secondary = if (dark) Color(0xFFBED4CA) else Color(0xFF45645E),
+        onSecondary = if (dark) Color(0xFF253D35) else Color.White,
+        secondaryContainer = if (dark) Color(0xFF31453E) else Color(0xFFDEE9E5),
+        onSecondaryContainer = if (dark) Color(0xFFBED4CA) else Color(0xFF45645E),
+        tertiary = if (dark) Color(0xFFE4C19F) else Color(0xFF805B44),
+        onTertiary = if (dark) Color(0xFF422A19) else Color.White,
+        tertiaryContainer = if (dark) Color(0xFF49392D) else Color(0xFFF5E9DB),
+        onTertiaryContainer = if (dark) Color(0xFFE4C19F) else Color(0xFF805B44),
+        background = canvas,
+        onBackground = ink,
+        surface = paper,
+        onSurface = ink,
+        surfaceVariant = if (dark) Color(0xFF293B34) else Color(0xFFE7EEE8),
+        surfaceContainerLowest = if (dark) canvas else paper,
+        surfaceContainerLow = if (dark) paper else canvas,
+        surfaceContainer = if (dark) Color(0xFF23332D) else Color(0xFFEDF2ED),
+        surfaceContainerHigh = if (dark) Color(0xFF293B34) else Color(0xFFE7EEE8),
+        surfaceContainerHighest = if (dark) Color(0xFF35453E) else Color(0xFFDDE8E0),
+        surfaceDim = if (dark) canvas else Color(0xFFDEE7DF),
+        surfaceBright = if (dark) Color(0xFF35453E) else paper,
+        surfaceTint = accent,
         onSurfaceVariant = muted,
-        outlineVariant = if (isDark) Color(0xFF3A3A40) else Color(0xFFDCDDE2),
+        outline = if (dark) Color(0xFF89A397) else Color(0xFF677A70),
+        outlineVariant = if (dark) Color(0xFF3B4F45) else Color(0xFFD4E0D7),
+        inverseSurface = if (dark) Color(0xFFE4EEE7) else Color(0xFF263631),
+        inverseOnSurface = if (dark) Color(0xFF263631) else Color(0xFFE4EEE7),
+        inversePrimary = if (dark) SchoolKeyColor else Color(0xFFA2D8C9),
     )
 }
 
@@ -127,7 +147,7 @@ fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 /**
  * 五级字阶。全部从 校园 字阶派生，只改字号 / 字重 / 字距，字体族与主题保持一致。
  *
- * 1. Hero 大数字与展示标题　28–34sp Bold，字距 -0.5sp
+ * 1. Hero 大数字与展示标题　28–34sp SemiBold，字距 -0.5sp
  * 2. 页面标题　　　　　　　由标题栏 scaffold 负责（22sp → 折叠后 17sp）
  * 3. 卡片主标题　　　　　　16sp SemiBold，最多 1 行
  * 4. 正文与列表主文案　　　15sp Regular / Medium，行高 1.4
@@ -137,13 +157,13 @@ object JwText {
     /** Hero 大数字：课名、饭卡余额、平均绩点。 */
     @Composable
     fun hero(): TextStyle = CampusTheme.textStyles.largeTitle.copy(
-        fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
+        fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
     ).tabular()
 
     /** 指标卡大数字：三列数据微卡、Bento 余额。 */
     @Composable
     fun metric(): TextStyle = CampusTheme.textStyles.titleLarge.copy(
-        fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp,
+        fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp,
     ).tabular()
 
     /** 卡片主标题：最多 1 行。 */

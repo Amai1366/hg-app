@@ -36,11 +36,15 @@ class TodoStore(
         return runCatching { json.decodeFromString<List<TodoItem>>(raw) }.getOrDefault(emptyList())
     }
 
-    fun save(account: String, items: List<TodoItem>) {
+    fun save(account: String, items: List<TodoItem>) { editorFor(account, items).apply() }
+
+    internal fun commitRestore(account: String, items: List<TodoItem>) = editorFor(account, items).commit()
+
+    private fun editorFor(account: String, items: List<TodoItem>): SharedPreferences.Editor {
         val before = load(account).associateBy { it.id }
         val known = prefs.getStringSet(ownedIds(account), emptySet()).orEmpty()
         val next = items.filter { it.id in known || before[it.id] != it }.mapTo(mutableSetOf()) { it.id }
-        prefs.edit { putString(key(account), json.encodeToString(items)); putStringSet(ownedIds(account), next) }
+        return prefs.edit().putString(key(account), json.encodeToString(items)).putStringSet(ownedIds(account), next)
     }
 
     fun deleteAll(account: String) {

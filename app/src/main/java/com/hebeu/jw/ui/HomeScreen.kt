@@ -6,17 +6,27 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -30,15 +40,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.hebeu.jw.data.HomeModule
-import com.hebeu.jw.card.CardState
+import com.hebeu.jw.card.launchYixiaoyuan
 import com.hebeu.jw.data.ServiceDirectory
 import com.hebeu.jw.data.ServiceEntry
 import com.hebeu.jw.data.model.ExamItem
@@ -53,6 +77,11 @@ import com.hebeu.jw.power.formatMilli
 import com.hebeu.jw.todo.TodoItem
 import com.hebeu.jw.todo.dueTodayOrOverdue
 import com.hebeu.jw.todo.todoDueLabel
+import com.hebeu.jw.ui.pet.HomePetDock
+import com.hebeu.jw.ui.pet.PetDock
+import com.hebeu.jw.ui.pet.LocalPetProfile
+import com.hebeu.jw.ui.pet.CampusPetState
+import com.hebeu.jw.ui.pet.rememberCampusPetState
 import com.hebeu.jw.ui.adaptive.JwBottomSpacer
 import com.hebeu.jw.ui.adaptive.LocalJwLayout
 import com.hebeu.jw.ui.components.Banner
@@ -71,7 +100,9 @@ import com.hebeu.jw.ui.theme.JwText
 import com.hebeu.jw.ui.theme.jwSemanticColors
 import java.time.LocalDate
 import kotlinx.coroutines.delay
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import com.hebeu.jw.ui.kit.CampusIcon
@@ -82,12 +113,15 @@ import com.hebeu.jw.ui.kit.CampusListSectionHeader
 import com.hebeu.jw.ui.kit.CampusLazyCompactTitleScaffold
 import com.hebeu.jw.ui.kit.CampusDefaults
 import com.hebeu.jw.ui.kit.CampusTheme
+import com.hebeu.jw.ui.kit.campusReduceMotion
+import kotlin.random.Random
+import kotlinx.coroutines.isActive
 
 /**
  * 今日：一眼掌控此刻。
  * 卡片顺序与隐藏由首页布局偏好决定；本地内容（随手办、待办、用电、快递摘要）在教务数据加载期间也先渲染。
  *
- * 顶栏只留 AI 与搜索两个按钮；「编辑首页」下移为正文底部的轻量胶囊。
+ * 让校园搭子成为首页 AI 入口；隐藏或不可用时才展示备用文字入口。
  */
 @Composable
 fun HomeScreen(
@@ -98,14 +132,17 @@ fun HomeScreen(
     onEditLayout: () -> Unit,
     onSearch: () -> Unit,
     onOpenParcels: () -> Unit,
+    petSeen: MutableSet<String>,
 ) {
     val home by vm.home.collectAsStateWithLifecycle()
+    val pet by rememberCampusPetState(vm.prefs)
     val auth by vm.authState.collectAsStateWithLifecycle()
     val loggedIn = auth as? AuthState.LoggedIn
     val layout by vm.layout.collectAsStateWithLifecycle()
     val todos by vm.todos.collectAsStateWithLifecycle()
+    val changes by vm.changes.collectAsStateWithLifecycle()
     val power by vm.power.collectAsStateWithLifecycle()
-    val card by vm.card.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val summary by vm.parcelSummary.collectAsStateWithLifecycle()
     val notices by vm.notices.collectAsStateWithLifecycle()
     val exams by vm.exams.collectAsStateWithLifecycle()
@@ -126,7 +163,6 @@ fun HomeScreen(
         nowMs = System.currentTimeMillis()
         vm.refreshVisibleHome(force)
         vm.refreshParcelSummary()
-        if (force) vm.card.balance()
     }
     val date = LocalDate.now(SCHOOL_ZONE)
     val weekText = home.currentWeek?.let { "第 $it 周" + if (home.weekEstimated) "（估算）" else "" } ?: "周次待核对"
@@ -135,38 +171,69 @@ fun HomeScreen(
     val configured = layout.visibleModules()
     // Keep each service accessible under Campus, without presenting an unbound account as a balance.
     val autoArrange = !vm.prefs.contains(com.hebeu.jw.data.HomeLayoutStore.KEY)
-    val visible = configured.filterNot {
-        autoArrange && configured.size > 1 && (it == HomeModule.POWER && !power.hasBinding ||
-            it == HomeModule.CARD && !card.connected && layout.isVisible(HomeModule.QUICK.id) &&
+    val available = configured.filterNot {
+        layout.collapseEmpty && (it == HomeModule.PARCELS && !summary.hasRecords ||
+            it == HomeModule.POWER && !power.hasBinding) ||
+        autoArrange && configured.size > 1 && (
+            it == HomeModule.CARD && layout.isVisible(HomeModule.QUICK.id) &&
             ServiceDirectory.ID_CAMPUS_CARD in layout.quickActions)
     }
 
+    val minutesToClass = home.todayCourses.filter {
+        PeriodClock.hasTimes(it.startPeriod,it.endPeriod) && PeriodClock.endMin(it.endPeriod) > nowMin
+    }.minOfOrNull { PeriodClock.startMin(it.startPeriod) - nowMin }
+    val visible = if (!layout.smartOrder) available else todayOrder(available, nowMin, minutesToClass,
+        pending.minOfOrNull { ((it.dueAt ?: nowMs) - nowMs) / 60000 }, exam?.let { daysUntil(it.date)?.toInt() })
+    val unseen = remember(changes.events, date) { homeChangeOrder(changes.events, date) }
+    val gap = studyRoomGap(home, exams, date, nowMin)
+    val aiState by vm.assistant.state.collectAsStateWithLifecycle()
+    val speechOn = aiState.desk.pace != "关闭" && vm.prefs.getBoolean(PET_SPEECH_KEY, true)
+    // Only interaction opens a detail; merely showing a cue never marks a change read.
+    val openCue: (PetCue) -> Unit = { cue ->
+        when (cue.route) {
+            "changes" -> cue.id?.takeIf { id -> vm.changes.value.events.any { it.id == id } }?.let {
+                vm.openChange(it); onOpenRoute("changes")
+            }
+            "todos" -> cue.id?.takeIf { id -> vm.todos.value.any { it.id == id && !it.done } }?.let {
+                vm.openTodo(it); onOpenRoute("todos")
+            }
+            "timetable" -> onOpenRoute("timetable")
+            else -> Unit
+        }
+    }
     val weekday = weekdayName(home.todayWeekday)
     val dateText = "${date.monthValue}月${date.dayOfMonth}日"
     val student = loggedIn?.displayName ?: "同学"
     // 右侧操作项与标题共用一行，窄屏需为导航和文字缩放保留余量。
-    // 窄屏使用短标题，日期与姓名下沉到正文首行。
+    // 有宠物时日期和姓名在原标题区；不可用时保留原窄屏日期行。
     val roomy = LocalJwLayout.current.widthDp >= 600f && LocalDensity.current.fontScale <= 1.2f
+    val heroSkeleton = home.loading && home.updatedAt == 0L && !home.courseAvailable
+    // The model now lives in the existing fixed heading/date region rather than a second course-card band.
+    val petAvailable = !pet.hidden && !heroSkeleton && HomeModule.COURSE in visible && LocalJwLayout.current.widthDp >= 240f
     TodoFeedbackFrame(lastDone, { lastDone = null }, { item -> if (todos.any { it.id == item.id && it.done }) vm.toggleTodo(item.id) }) {
-    CampusLazyCompactTitleScaffold(
+    HomeScreenFrame(
         listState = listState,
-        title = if (roomy) "$weekday · $weekText" else weekday,
-        subtitle = if (roomy) "$dateText · $student" else weekText,
-        actions = {
-            AssistantAction { onOpenRoute("assistant") }
-            IconButton(onClick = onSearch) {
-                CampusIcon("search", contentDescription = "搜索")
-            }
-        },
+        roomy = roomy,
+        weekday = weekday,
+        weekText = weekText,
+        dateLine = "$dateText · $student",
+        pet = pet,
+        petPrefs = vm.prefs,
+        petAvailable = petAvailable,
+        speechOn = speechOn, desk = aiState.desk,
+        pickCue = { seen -> choosePetCue(home, changes, todos, System.currentTimeMillis(), seen) },
+        petSeen = petSeen,
+        onCueClick = openCue,
+        onOpenAssistant = { onOpenRoute("assistant") },
+        onSearch = onSearch,
         onRefresh = {
             nowMin = PeriodClock.nowMinutes()
             nowMs = System.currentTimeMillis()
             vm.refreshHome(force = true)
             vm.refreshParcelSummary()
-            vm.card.balance()
         },
     ) {
-        if (!roomy) item(key = "date") {
+        if (!roomy && !petAvailable) item(key = "date") {
             Text(
                 "$dateText · $student",
                 style = CampusTheme.textStyles.subhead,
@@ -199,16 +266,43 @@ fun HomeScreen(
             when (unit) {
                 is HomeUnit.Single -> when (unit.module) {
                     HomeModule.COURSE -> item(key = unit.key) {
-                        if (home.loading && home.updatedAt == 0L && !home.courseAvailable) {
+                        if (heroSkeleton) {
                             CampusListCard { SkeletonBox(Modifier.fillMaxWidth().padding(20.dp).height(118.dp)) }
                         } else {
-                            TodayHero(
-                                home = home,
-                                parallax = heroParallax,
-                                nowMin = nowMin,
-                                onRetry = { vm.refreshHome(true) },
-                                onTimetable = { onOpenRoute("timetable") },
-                            )
+                            Column(Modifier.fillMaxWidth()) {
+                                TodayHero(
+                                    home = home, parallax = heroParallax, nowMin = nowMin,
+                                    onRetry = { vm.refreshHome(true) }, onTimetable = { onOpenRoute("timetable") },
+                                )
+                                val lead = unseen.firstOrNull()
+                                if (lead != null || gap != null) {
+                                    val total = unseen.size + if (gap != null) 1 else 0
+                                    var folded by rememberSaveable { mutableStateOf(false) }
+                                    var more by rememberSaveable { mutableStateOf(false) }
+                                    Spacer(Modifier.height(4.dp))
+                                    CampusListCard {
+                                        if (!folded && lead != null) {
+                                            CampusListRow(title = homeChangeLabel(lead), subtitle = "上次成功同步后发现",
+                                                chevron = true, onClick = { vm.openChange(lead.id); onOpenRoute("changes") })
+                                            if (more && unseen.size > 1) CampusListRow("查看其余 ${unseen.size - 1} 项教务变化",
+                                                chevron = true, onClick = { onOpenRoute("changes") })
+                                        }
+                                        if (!folded && gap != null && (lead == null || more)) {
+                                            CampusListRow(title = "距下节课 ${gap.minutesUntilNext} 分钟",
+                                                value = "查空教室", chevron = true, onClick = { onOpenRoute("rooms_gap") })
+                                        }
+                                        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            if (folded) Text("今日提示 · $total 项", style = JwText.meta(),
+                                                color = CampusTheme.colorScheme.onSurfaceVariant)
+                                            else if (total > 1) JwTextAction(if (more) "隐藏其余提示" else "另有 ${total - 1} 项",
+                                                onClick = { more = !more })
+                                            Spacer(Modifier.weight(1f))
+                                            JwTextAction(if (folded) "展开" else "收起", onClick = { folded = !folded; more = false })
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -233,7 +327,7 @@ fun HomeScreen(
                     }
 
                     HomeModule.CARD -> item(key = unit.key) {
-                        CampusCardTile(card, Modifier.fillMaxWidth()) { onOpenRoute("campus_card") }
+                        CampusCardTile(Modifier.fillMaxWidth()) { launchYixiaoyuan(context) }
                     }
 
                     HomeModule.PARCELS -> item(key = unit.key) {
@@ -251,12 +345,13 @@ fun HomeScreen(
                                 lastDone = todo
                             },
                             onOpenAll = { onOpenRoute("todos") },
+                            onOpenTask = { vm.openTodo(it.id); onOpenRoute("todos") },
                         )
                     }
 
                     HomeModule.UPCOMING -> exam?.let { e ->
                         item(key = unit.key) {
-                            CampusListSection(header = "近期安排") {
+                            CampusListSection(header = if (daysUntil(e.date) == 0L) "今天有考试" else "近期安排") {
                                 CampusListRow(
                                     title = "${e.courseName} · 考试",
                                     subtitle = examWhen(e) + " · " + examPlace(e),
@@ -301,7 +396,7 @@ fun HomeScreen(
                         ) {
                             listOf(unit.first, unit.second).forEach { module ->
                                 Box(Modifier.weight(1f)) {
-                                    if (module == HomeModule.CARD) CampusCardTile(card, Modifier.fillMaxWidth()) { onOpenRoute("campus_card") }
+                                    if (module == HomeModule.CARD) CampusCardTile(Modifier.fillMaxWidth()) { launchYixiaoyuan(context) }
                                     else ParcelTile(summary, Modifier.fillMaxWidth(), onOpenParcels)
                                 }
                             }
@@ -322,7 +417,7 @@ fun HomeScreen(
 
         item(key = "source") {
             Text(
-                "非官方客户端 · 校园卡仅提供虚构演示",
+                "学生开发 · 非官方客户端 · 校园卡由易校园提供",
                 style = JwText.meta().copy(textAlign = TextAlign.Center),
                 color = CampusTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 maxLines = 2,
@@ -374,12 +469,13 @@ private fun TodayTasks(
     undone: Int,
     onToggle: (TodoItem) -> Unit,
     onOpenAll: () -> Unit,
+    onOpenTask: (TodoItem) -> Unit,
 ) {
     val cs = CampusTheme.colorScheme
     CampusListSection(header = "今天要做") {
         pending.forEach { todo ->
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).jwPressable(onClick = onOpenAll)
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).jwPressable(onClick = { onOpenTask(todo) })
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -407,6 +503,239 @@ private fun TodayTasks(
     }
 }
 
+/** Home-only header: the original date/week and the cat share one fixed heading area. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeScreenFrame(
+    listState: LazyListState,
+    roomy: Boolean,
+    weekday: String,
+    weekText: String,
+    dateLine: String,
+    pet: CampusPetState,
+    petPrefs: android.content.SharedPreferences,
+    petAvailable: Boolean,
+    speechOn: Boolean, desk: com.hebeu.jw.assistant.StudyDesk,
+    pickCue: (Set<String>) -> PetCue?,
+    petSeen: MutableSet<String>,
+    onCueClick: (PetCue) -> Unit,
+    onOpenAssistant: () -> Unit,
+    onSearch: () -> Unit,
+    onRefresh: () -> Unit,
+    content: LazyListScope.() -> Unit,
+) {
+    if (!petAvailable) {
+        CampusLazyCompactTitleScaffold(
+            listState = listState,
+            title = if (roomy) "$weekday · $weekText" else weekday,
+            subtitle = if (roomy) dateLine else weekText,
+            actions = {
+                // Accessible recovery/AI path only when no home pet can serve as its entry.
+                JwTextAction("智能助手", onOpenAssistant)
+                IconButton(onClick = onSearch) {
+                    CampusIcon("search", contentDescription = "搜索")
+                }
+            },
+            onRefresh = onRefresh,
+            content = content,
+        )
+        return
+    }
+
+    Column(Modifier.fillMaxSize().background(CampusDefaults.groupedBackground())) {
+        BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
+            val fontScale = LocalDensity.current.fontScale
+            val artSize = when {
+                roomy -> 60.dp
+                maxWidth < 320.dp || fontScale > 1.3f -> 58.dp
+                else -> 78.dp
+            }
+            val headerMin = when {
+                roomy -> 72.dp
+                maxWidth < 320.dp || fontScale > 1.3f -> 82.dp
+                else -> 96.dp
+            }
+            // The whole movement corridor is reserved for the pet, so dragging never reflows
+            // the date column. The search button retains its own independent 56dp edge lane.
+            val dock = PetDock.forHeader(maxWidth.value, headerMin.value, artSize.value, fontScale > 1.3f)
+            val bubbleAllowed = maxWidth >= 360.dp && fontScale <= (if (roomy) 1.1f else 1.2f)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = headerMin)
+                    .padding(start = 16.dp, end = maxWidth - dock.left.dp + 6.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
+                    Text(
+                        if (roomy) "$weekday · $weekText" else weekday,
+                        Modifier.semantics { heading() },
+                        style = CampusTheme.textStyles.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!roomy) Text(
+                        weekText,
+                        style = CampusTheme.textStyles.footnote,
+                        color = CampusTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        dateLine,
+                        style = CampusTheme.textStyles.footnote,
+                        color = CampusTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(
+                onClick = onSearch,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 8.dp),
+            ) {
+                CampusIcon("search", contentDescription = "搜索")
+            }
+            HomePetDock(
+                prefs = petPrefs, pet = pet, art = artSize, largeText = fontScale > 1.3f,
+                onOpenAssistant = onOpenAssistant, modifier = Modifier.matchParentSize(),
+            ) { bubbleWidth, bubbleModifier ->
+                HomePetSpeech(
+                    pet = pet, desk = desk, enabled = bubbleAllowed && speechOn, pickCue = pickCue,
+                    seen = petSeen, onCueClick = onCueClick, compact = roomy,
+                    bubbleWidth = bubbleWidth, modifier = bubbleModifier,
+                )
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = false,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize().semantics {
+                customActions = listOf(CustomAccessibilityAction("刷新") { onRefresh(); true })
+            },
+        ) {
+            LazyColumn(
+                Modifier.fillMaxSize(), state = listState,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+private val petSpeechPhrases = listOf(
+    "双击我喵\n查课表",
+    "喵呜～",
+    "蹭蹭你！",
+    "陪你学习",
+    "呼噜呼噜",
+    "伸个懒腰",
+    "摸摸我嘛",
+    "喝水喵～",
+)
+
+/** Event hints can open their source. No timer runs when the page is absent or backgrounded. */
+@Composable
+private fun HomePetSpeech(
+    desk: com.hebeu.jw.assistant.StudyDesk,
+    pet: CampusPetState,
+    enabled: Boolean,
+    compact: Boolean,
+    pickCue: (Set<String>) -> PetCue?,
+    seen: MutableSet<String>,
+    onCueClick: (PetCue) -> Unit,
+    bubbleWidth: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val reducedMotion = campusReduceMotion()
+    val nickname = LocalPetProfile.current?.names?.get(pet.kind)
+    var phrase by remember(pet.kind, nickname) { mutableStateOf<String?>(null) }
+    var activeCue by remember(pet.kind) { mutableStateOf<PetCue?>(null) }
+    val currentPick by rememberUpdatedState(pickCue)
+    val currentOpen by rememberUpdatedState(onCueClick)
+    // Drop a stale CTA when a refresh removes its source mid-bubble.
+    val shownCue = activeCue?.takeIf { currentPick(seen - it.key)?.key == it.key }
+    LaunchedEffect(lifecycle, pet.kind, nickname, enabled, compact, reducedMotion, desk.tone, desk.pace) {
+        phrase = null
+        activeCue = null
+        if (!enabled) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                // One initial discovery hint, then a low-frequency rotation of friendly phrases.
+                delay(700L)
+                val hint = if (nickname != null) nickname + "\n双击找我" else if (compact) "双击查课表" else "双击我喵\n查课表"
+                var last = hint
+                val first = currentPick(seen)
+                if (first != null) seen.add(first.key)
+                activeCue = first
+                phrase = first?.text ?: hint
+                delay(if (first != null) 5500L else 3500L)
+                activeCue = null
+                phrase = null
+                // With system animations disabled, the one static discovery hint is sufficient.
+                if (reducedMotion) return@repeatOnLifecycle
+                while (isActive) {
+                    delay(if (desk.pace=="少一些") 60000L else Random.nextLong(10000L, 18001L))
+                    val phrases = if (compact) petSpeechPhrases.drop(1) + "双击查课表" else petSpeechPhrases
+                    val hour = java.time.LocalTime.now(com.hebeu.jw.data.model.SCHOOL_ZONE).hour
+                    val care = when (desk.tone) {
+                        "高冷" -> listOf("专注一会","别熬夜了")
+                        "活泼" -> listOf("冲呀喵！","明天再战！")
+                        "毒舌" -> listOf("别光列计划","放过枕头吧")
+                        else -> listOf("喝口水呀","早点睡呀")
+                    }
+                    last = if (hour>=22 || hour<6) care.last() else if (last!=care.first()) care.first() else phrases.filter { it!=last }.random()
+                    val cue = currentPick(seen)
+                    if (cue != null) seen.add(cue.key)
+                    activeCue = cue
+                    phrase = cue?.text ?: last
+                    delay(if (cue != null) 5500L else Random.nextLong(3000L, 4001L))
+                    activeCue = null
+                    phrase = null
+                }
+            } finally {
+                activeCue = null
+                phrase = null
+            }
+        }
+    }
+
+    val text = phrase?.takeIf { enabled && (activeCue == null || shownCue != null) } ?: return
+    val cs = CampusTheme.colorScheme
+    val fill = cs.primaryContainer
+    Box(
+        modifier.width(bubbleWidth).then(if (shownCue == null) Modifier else
+            Modifier.clickable(onClickLabel = "查看详情") { currentOpen(shownCue) }).drawBehind {
+            val tail = minOf(5.dp.toPx(), size.width / 4f)
+            val radius = 8.dp.toPx()
+            drawRoundRect(
+                color = fill,
+                topLeft = Offset(tail, 0f),
+                size = Size(size.width - tail, size.height),
+                cornerRadius = CornerRadius(radius, radius),
+            )
+            val center = size.height * 0.56f
+            drawPath(Path().apply {
+                moveTo(tail + 1f, center - 3.dp.toPx())
+                lineTo(0f, center + 2.dp.toPx())
+                lineTo(tail + 1f, center + 3.dp.toPx())
+                close()
+            }, color = fill)
+        }.padding(start = 10.dp, end = 5.dp, top = 3.dp, bottom = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = CampusTheme.textStyles.footnote.copy(
+                fontSize = if (compact) 10.sp else 11.sp,
+                lineHeight = if (compact) 12.sp else 13.sp,
+                textAlign = TextAlign.Center,
+            ),
+            color = cs.onPrimaryContainer,
+            maxLines = if (compact) 1 else 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
 /**
  * Hero 课卡：上课中给实时进度条，教室单独加粗高亮——「上课前 5 分钟看教室」是最高频场景。
  */
@@ -415,6 +744,7 @@ private fun TodayHero(
     home: HomeUiState,
     parallax: Float,
     nowMin: Int,
+
     onRetry: () -> Unit,
     onTimetable: () -> Unit,
 ) {
@@ -503,6 +833,7 @@ private fun TodayHero(
         ((nowMin - nextStart).toFloat() / (nextEnd - nextStart).toFloat()).coerceIn(0f, 1f)
     } else null
 
+    val fontScale = LocalDensity.current.fontScale
     CampusGlass(parallax = parallax) {
         Column(
             Modifier.fillMaxWidth().jwPressable(onClick = onClick).padding(20.dp),
@@ -516,10 +847,6 @@ private fun TodayHero(
                     color = cs.primary,
                     modifier = Modifier.weight(1f),
                 )
-                if (overlap.isNotEmpty()) {
-                    JwStatusTag("另有 ${overlap.size} 门重叠", JwTagKind.DANGER)
-                    Spacer(Modifier.width(6.dp))
-                }
                 CampusIcon("chevron-right", tint = cs.onSurface, size = 16.dp, contentDescription = null)
             }
             Spacer(Modifier.height(12.dp))
@@ -527,7 +854,7 @@ private fun TodayHero(
                 title,
                 style = JwText.hero(),
                 color = cs.onSurface,
-                maxLines = 2,
+                maxLines = if (fontScale >= 1.3f) 3 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(6.dp))
@@ -541,7 +868,7 @@ private fun TodayHero(
                         room,
                         style = JwText.body().copy(fontWeight = FontWeight.Bold),
                         color = cs.onSurface,
-                        maxLines = 1,
+                        maxLines = if (fontScale >= 1.3f) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -551,7 +878,7 @@ private fun TodayHero(
                     detail,
                     style = JwText.body(),
                     color = cs.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (fontScale >= 1.3f) 3 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = if (room.isNotEmpty()) 2.dp else 0.dp),
                 )
@@ -562,6 +889,8 @@ private fun TodayHero(
             }
             if (overlap.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
+                JwStatusTag("另有 ${overlap.size} 门重叠", JwTagKind.DANGER)
+                Spacer(Modifier.height(4.dp))
                 Text("重叠：" + overlap.joinToString("、") { it.name }, style = JwText.meta(), color = semantic.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (updated.isNotEmpty() || home.refreshing) {
@@ -628,7 +957,7 @@ private fun PowerTile(power: PowerUiState, modifier: Modifier = Modifier, onClic
 }
 
 @Composable
-private fun CampusCardTile(card: CardState, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun CampusCardTile(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val cs = CampusTheme.colorScheme
     CampusListCard(modifier = modifier.heightIn(min = 112.dp).jwPressable(onClick = onClick)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -638,17 +967,8 @@ private fun CampusCardTile(card: CardState, modifier: Modifier = Modifier, onCli
                 Text("校园卡", style = JwText.meta(), color = cs.onSurfaceVariant)
             }
             Spacer(Modifier.height(2.dp))
-            val balance = card.balance?.takeUnless { card.hidden }
-            Text(balance?.let { "¥$it" } ?: if (card.hidden) "····" else "—", style = JwText.metric(), color = cs.onSurface, maxLines = 1)
-            Text(when {
-                !card.connected -> "公开版未接入"
-                card.hidden -> "余额已隐藏"
-                card.demo -> "离线演示余额"
-                card.balanceLoading -> "更新中…"
-                card.balanceError != null -> if (balance == null) "查询失败 · 重试" else "更新失败 · 上次余额"
-                balance == null -> "点击查看余额"
-                else -> formatUpdated(card.updatedAt, false)
-            }, style = JwText.meta(), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("打开易校园", style = JwText.metric(), color = cs.onSurface, maxLines = 1)
+            Text("刷码 · 查余额 · 充值", style = JwText.meta(), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

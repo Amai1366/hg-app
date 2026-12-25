@@ -5,6 +5,7 @@ The default covers student flows; --full adds settings, exports and re-binding.
 Evidence is UI-visible output, not a substitute for testing signed live builds.
 """
 import argparse
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import re
@@ -38,8 +39,9 @@ def main():
     parser.add_argument("--reset-demo", action="store_true", required=True,
                         help="Allow clearing com.hebeu.jw.demo on this disposable test emulator")
     parser.add_argument("--full", action="store_true", help="Include course edits/export, settings and re-binding")
-    parser.add_argument("--section", choices=("all", "academic", "services", "settings"), default="all",
+    parser.add_argument("--section", choices=("all", "academic", "services", "settings", "pet", "assistant", "desk", "changes"), default="all",
                         help="Run one self-contained group with a fresh demo; settings includes the extended checks")
+    parser.add_argument("--private-pet-art", action="store_true", help="Test the local derivative-only Live2D demo pack")
     parser.add_argument("--evidence", action="store_true", help="Save synthetic demo screenshots to .artifacts (never a live app)")
     args = parser.parse_args()
     serial = args.serial
@@ -72,7 +74,13 @@ def main():
         except subprocess.TimeoutExpired:
             return []
         if "</hierarchy>" not in dump:
-            return []
+            # Some emulator images report success for /dev/tty while writing no XML.
+            path = "/data/local/tmp/hue-offline-demo-ui.xml"
+            shell_soft("rm", "-f", path)
+            shell_soft("uiautomator", "dump", path)
+            dump = shell_soft("cat", path)
+            if "</hierarchy>" not in dump:
+                return []
         start = dump.find("<?xml")
         if start >= 0:
             dump = dump[start:]
@@ -287,6 +295,262 @@ def main():
         type_text("Lab report 2")
         tap("保存")
 
+    if args.section == "changes":
+        def history():
+            tap_tab("学习")
+            open_row("教务变化")
+            find_partial("离线演示")
+
+        history()
+        find("暂无可确认的变化")
+        open_row("模拟教室调整")
+        scroll_top()
+        find_partial("换到B305")
+        back()
+        tap_tab("今日")
+        scroll_top()
+        open_row("上次成功同步后发现")
+        find("原记录")
+        find("示例教室1")
+        find("B305")
+        screenshot("changes-official-room-detail")
+        back()
+        scroll_top()
+        find("已读记录")
+        before = [n for n in dump_nodes() if matches(n, "换到B305", partial=True)]
+        check(len(before) == 1, "首次查看后只保留一次已读教室变更")
+        force_stop_and_open()
+        history()
+        find("已读记录")
+        find_partial("换到B305")
+        check(not any(matches(n, "1 条未读") for n in dump_nodes()), "相同课表冷启动不会产生新未读")
+        open_row("模拟教室调整")
+        scroll_top()
+        find("1 条未读")
+        find_partial("换到示例教室1")
+        find_partial("换到B305")
+        screenshot("changes-reverted-room")
+        print("Offline changes: baseline, new room, home-detail-read, cold restart deduplication and reversion passed.")
+        return
+
+    if args.section in ("assistant", "desk"):
+        # Guards above restrict even the clear/launch step to an explicitly named offline demo emulator.
+        deadline = time.monotonic() + 45
+        while True:
+            nodes = dump_nodes()
+            cat = next((n for n in nodes if matches(n, " · 单击互动", True)), None)
+            fallback = next((n for n in nodes if matches(n, "智能助手")), None)
+            if cat is not None:
+                x, y = center(cat)
+                shell("cmd", "input", "tap", str(x), str(y), ";", "sleep", "0.08", ";",
+                      "cmd", "input", "tap", str(x), str(y))
+                break
+            if fallback is not None:
+                tap_node(fallback, "隐藏伙伴后的助手入口")
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Offline demo home has neither a companion nor its assistant fallback")
+            time.sleep(.5)
+        find("AI 助手")
+        find("离线演示")
+        if args.section == "desk":
+            screenshot("ai9-home")
+            tap("工具")
+            tap("最近对话")
+            tap("开启本机历史")
+            tap("关闭")
+            open_row("规划明天")
+            find("采用计划")
+            screenshot("ai9-plan")
+            tap("采用计划")
+            find("核对待办")
+            screenshot("ai9-preview")
+            tap("关闭")
+            tap("工具")
+            tap("最近对话")
+            tap("新建对话")
+            open_row("学业分析")
+            find_partial("官方累计绩点")
+            screenshot("ai9-grades")
+            tap("工具")
+            tap("最近对话")
+            tap("帮我规划一下明天")
+            find_partial("历史记录")
+            tap("重新规划")
+            find("采用计划")
+            tap("清空")
+            open_row("识别通知")
+            tap_field(0)
+            day = (datetime.fromtimestamp(int(shell("date", "+%s").strip()), timezone(timedelta(hours=8))) +
+                   timedelta(days=2)).strftime("%Y-%m-%d")
+            type_text(day + " 15:00 LabNotice")
+            if "mInputShown=true" in shell("dumpsys", "input_method"):
+                back()
+            tap("提取并预览")
+            find("核对待办")
+            open_row("确认添加 1 项")
+            find_partial("已保存 1 项")
+            screenshot("ai9-saved")
+            tap("关闭")
+            open_row("课程知识库")
+            tap_field(0)
+            type_text("Physics")
+            tap_field(1)
+            type_text("Momentum=mass times velocity")
+            open_row("保存并复习")
+            tap_partial("原文填空自测")
+            tap_field(0)
+            type_text("Momentum")
+            open_row("核对原文")
+            find_partial("原文匹配 1 / 1")
+            screenshot("ai9-drill")
+            print("Study desk smoke passed.")
+            return
+        open_row("近期考试")
+        open_row("查看详情")
+        find("回答详情")
+        screenshot("assistant-evidence")
+        tap("关闭")
+        find("AI 助手")
+        tap("清空")
+        open_row("记日程")
+        # Choosing a template must not send or save a fake example.
+        check(not any(matches(n, "确认添加") for n in dump_nodes()), "选择模板不会发送、创建或保存日程")
+        # Use device time in school zone, not the host clock; adb input text supports ASCII.
+        day = (datetime.fromtimestamp(int(shell("date", "+%s").strip()), timezone(timedelta(hours=8))) +
+               timedelta(days=2)).strftime("%Y-%m-%d")
+        type_text(day + " 15:00 AssistantSmoke")
+        tap("发送")
+        find("确认添加")
+        screenshot("assistant-draft")
+        tap("取消")
+        open_row("查看详情")
+        find_partial("已取消，未写入")
+        tap("关闭")
+        tap("清空")
+        scroll_top()
+        screenshot("assistant-start")
+        print("Offline assistant: home entry, source, editable template, preview and cancellation passed.")
+        return
+
+    if args.section == "pet":
+        def pet_prefs():
+            # The package check above restricts this to a disposable offline demo.
+            prefs = ET.fromstring(shell("run-as", PACKAGE, "cat", "shared_prefs/jw_prefs.xml"))
+            return {n.attrib["name"]: n.attrib.get("value", n.text) for n in prefs
+                    if n.attrib.get("name", "").startswith("campus_pet_")}
+
+        def double_tap_pet(label):
+            x, y = center(find_partial(label))
+            shell("cmd", "input", "tap", str(x), str(y), ";", "sleep", "0.08", ";", "cmd", "input", "tap", str(x), str(y))
+            time.sleep(0.8)
+
+        cat_name = "小河" if args.private_pet_art else "小河"
+        bear_name = "团团" if args.private_pet_art else "团团"
+        cat_species = "白猫" if args.private_pet_art else "橘猫"
+        def home_label(name):
+            return f"校园搭子 {name} · 单击互动"
+        def assistant_label(name):
+            return f"校园搭子 {name} · 点击互动"
+        cat_home, cat_ai = home_label(cat_name), assistant_label(cat_name)
+        bear_home, bear_ai = home_label(bear_name), assistant_label(bear_name)
+        rabbit_home, rabbit_ai = home_label("云朵"), assistant_label("云朵")
+
+        find_partial(cat_home)
+        check(not any(matches(n, label) for n in dump_nodes() for label in ("AI 助手", "智能助手")), "No duplicate assistant button on the home header")
+        screenshot("pet3d-home-cat")
+        # Exercise actual hit testing: a drag must move the animal, not open AI, scroll or count as a tap.
+        x, y = center(find_partial(cat_home))
+        shell("input", "swipe", str(x), str(y), str(x + 110), str(y - 100), "240")
+        x2, y2 = center(find_partial(cat_home))
+        check(x2 > x and y2 < y, "拖动同时改变横纵坐标")
+        check(pet_prefs().get("campus_pet_interactions", "0") == "0", "拖动没有额外互动")
+        force_stop_and_open()
+        check(center(find_partial(cat_home)) == (x2, y2), "重启保留位置")
+        shell("input", "swipe", str(x2), str(y2), str(x2), str(y2), "900")
+        find("管理校园搭子")
+        tap("复位")
+        tap("清空昵称")
+        tap_field(0, "编辑宠物昵称")
+        type_text("Mochi")
+        tap("保存昵称")
+        check(center(find_partial(home_label("Mochi"))) == (x,y), "复位恢复原坐标")
+        double_tap_pet(home_label("Mochi"))
+        find_partial(assistant_label("Mochi"))
+        tap("换伙伴")
+        tap("改名与首页位置")
+        tap_partial("使用默认名字")
+        tap("保存昵称")
+        find_partial(cat_ai)
+        back()
+        find_partial(cat_home)
+        tap_partial(cat_home)
+        check(pet_prefs().get("campus_pet_interactions") == "1", "单次点击只记录一次")
+        double_tap_pet(cat_home)
+        find("AI 助手")
+        find_partial(cat_ai)
+        check(pet_prefs().get("campus_pet_interactions") == "1", "双击进入 AI 而不额外记互动")
+        screenshot("pet3d-ai-cat")
+
+        tap("换伙伴")
+        find("选择校园搭子")
+        if not args.private_pet_art:
+            tap_partial("云朵 · 布偶猫")
+            find_partial(rabbit_ai)
+            check(pet_prefs().get("campus_pet_kind") == "RABBIT", "选择布偶猫保存到本机")
+            screenshot("pet3d-ai-rabbit")
+            back()
+            find_partial(rabbit_home)
+            screenshot("pet3d-home-rabbit")
+
+            double_tap_pet(rabbit_home)
+            find_partial(rabbit_ai)
+            tap("换伙伴")
+        tap_partial(f"{bear_name} · 小黑猫")
+        find_partial(bear_ai)
+        screenshot("pet3d-ai-bear")
+        back()
+        find_partial(bear_home)
+        screenshot("pet3d-home-bear")
+        force_stop_and_open()
+        find_partial(bear_home)
+        check(pet_prefs().get("campus_pet_kind") == "BEAR", "重启仍保留同一伙伴")
+        check(pet_prefs().get("campus_pet_interactions") == "1", "重启仍保留互动次数")
+
+        double_tap_pet(bear_home)
+        find_partial(bear_ai)
+        tap("换伙伴")
+        tap("隐藏校园搭子")
+        find("选择校园搭子")
+        back()
+        check(not any(matches(n, f"校园搭子 {bear_name}", True) for n in dump_nodes()), "隐藏后首页没有宠物")
+        tap("智能助手")
+        tap("选择校园搭子")
+        tap_partial(f"{cat_name} · {cat_species}")
+        find_partial(cat_ai)
+        back()
+        find_partial(cat_home)
+
+        tap_tab("我的")
+        scroll_top()
+        open_row("主题与材质")
+        find("液态玻璃动效")
+        tap("深色")
+        back()
+        tap_tab("今日")
+        scroll_top()
+        find_partial(cat_home)
+        screenshot("pet3d-home-dark")
+        tap_tab("我的")
+        scroll_top()
+        open_row("主题与材质")
+        tap("跟随系统")
+        back()
+        tap_tab("今日")
+        scroll_top()
+        find_partial(cat_home)
+        screenshot("pet3d-home-restored")
+
     if args.section in ("all", "academic"):
         # 今日：应用内每次选平台；不要期待系统磁贴的“用上次选择”。
         open_row("取件平台")
@@ -338,19 +602,11 @@ def main():
         make_homework()
 
     if args.section in ("all", "services"):
-        # 校园：已绑定时检查金额可隐藏，冷启后仍然隐藏。使用详情页消除卡片合并/排序差异。
+        # Public build delegates to the official application; offline Demo never opens an external service.
         tap_tab("校园")
-        open_row("校园卡")
-        find("饭卡余额")
-        screenshot("card")
-        tap("隐藏金额")
-        find("显示金额")
-        force_stop_and_open()
-        tap_tab("校园")
-        open_row("校园卡")
-        find("显示金额")
-        tap("显示金额")
-        back()
+        open_row("打开易校园 ↗")
+        find("我的快递")
+        screenshot("campus-services")
 
         # 快递：独立页面和平台选择器是不同流程。
         open_row("我的快递")

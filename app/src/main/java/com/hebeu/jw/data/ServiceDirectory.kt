@@ -45,12 +45,12 @@ data class ServiceEntry(
 enum class SettingsGroup(val id: String, val title: String) {
     APPEARANCE("appearance", "课表外观"),
     THEME("theme", "主题与材质"),
-    REMINDERS("reminders", "课前提醒"),
+    REMINDERS("reminders", "提醒中心"),
     WIDGET("widget", "桌面组件"),
     PICKUP("pickup", "取件磁贴与快捷方式"),
     ACCOUNT("account", "教务账号"),
     SERVICES("services", "校园服务管理"),
-    CACHE("data_migration", "缓存管理"),
+    CACHE("data_migration", "数据与备份"),
     HELP("help", "使用帮助与隐私说明"),
     ABOUT("about", "关于");
 
@@ -66,7 +66,7 @@ object ServiceDirectory {
     const val ID_CAMPUS_CARD = "campus_card"
     const val ID_NEW_TODO = "new_todo"
 
-    val DEFAULT_QUICK_ACTIONS = listOf(ID_PARCEL_IDENTITY, ID_ROOMS, ID_CAMPUS_CARD, ID_NEW_TODO)
+    val DEFAULT_QUICK_ACTIONS = listOf(ID_PARCEL_IDENTITY, ID_ROOMS, "exams", ID_NEW_TODO)
 
     /** 主学习页直接展示的常用条目；其余校方网页仍由服务目录检索。 */
     val STUDY_OFFICE_IDS = listOf("selected_courses", "course_select", "evaluations")
@@ -89,8 +89,8 @@ object ServiceDirectory {
             listOf("快递", "取件记录", "包裹", "待取件"), "package", Dest.Native("parcels"), requiresLogin = false,
         ),
         ServiceEntry(
-            ID_CAMPUS_CARD, MainPage.CAMPUS, "校园卡", "校园卡离线样例 · 真实余额请在官方应用查询",
-            listOf("饭卡", "余额", "消费记录", "易校园", "流水"), "credit-card", Dest.Native("campus_card"), requiresLogin = false,
+            ID_CAMPUS_CARD, MainPage.CAMPUS, "打开易校园 ↗", "校园卡服务 · 离开 HUE，打开官方应用或其下载页",
+            listOf("校园卡", "饭卡", "余额", "消费记录", "易校园", "流水"), "credit-card", Dest.Native("campus_card"), requiresLogin = false,
         ),
         ServiceEntry(
             "power", MainPage.CAMPUS, "宿舍用电", "设置宿舍与查看空调余量",
@@ -154,12 +154,12 @@ object ServiceDirectory {
         ),
         SettingsGroup.APPEARANCE.entry("周视图与列表切换", "palette", "课表显示"),
         SettingsGroup.THEME.entry("跟随系统、浅色或深色", "sparkles", "主题", "半透明", "玻璃", "外观"),
-        SettingsGroup.REMINDERS.entry("提前时间与通知权限", "bell-ring", "上课提醒", "通知"),
+        SettingsGroup.REMINDERS.entry("课前、考试、待办与通知检测", "bell-ring", "课前提醒", "上课提醒", "通知"),
         SettingsGroup.WIDGET.entry("添加今日课表小组件", "layout-grid", "桌面小组件"),
         SettingsGroup.PICKUP.entry("查看添加与使用方法", "qr-code", "取件磁贴", "桌面快捷方式"),
         SettingsGroup.ACCOUNT.entry("登录方式、保存密码与退出登录", "user-round", "账号", "登出"),
         SettingsGroup.SERVICES.entry("管理快递、校园卡与宿舍用电", "package", "服务管理"),
-        SettingsGroup.CACHE.entry("查看和清除本地查询缓存", "database", "缓存", "清缓存"),
+        SettingsGroup.CACHE.entry("同步状态、加密备份与本地缓存", "database", "缓存管理", "清缓存", "恢复", "导出备份"),
         SettingsGroup.HELP.entry("数据来源、权限与常见问题", "circle-help", "帮助", "说明", "隐私"),
         ServiceEntry("diagnostics", MainPage.MINE, "诊断", "接口连通性与登录记录", listOf("接口诊断", "排障"), "stethoscope", Dest.Native("diagnostics")),
         SettingsGroup.ABOUT.entry("版本与数据来源", "info", "版本", "关于我们"),

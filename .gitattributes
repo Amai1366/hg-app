@@ -17,3 +17,9 @@ LICENSE text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 *.py text eol=lf
+# Preserve exact generated renderer bytes and upstream shader whitespace.
+app/src/main/assets/kurocat-pet/pet.js binary
+app/src/main/assets/kurocat-pet/index.html text eol=lf
+tools/kurocat-pet/** text eol=lf
+tools/kurocat-pet/src/upstream/face.ts whitespace=-blank-at-eof
+tools/kurocat-pet/src/upstream/geometry.ts whitespace=-blank-at-eof

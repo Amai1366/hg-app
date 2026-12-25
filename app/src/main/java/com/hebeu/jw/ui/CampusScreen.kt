@@ -18,11 +18,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.hebeu.jw.card.CardController
+import com.hebeu.jw.card.launchYixiaoyuan
 import com.hebeu.jw.data.ServiceDirectory
 import com.hebeu.jw.parcel.ParcelSummary
 import com.hebeu.jw.power.PowerUiState
@@ -38,9 +38,7 @@ import com.hebeu.jw.ui.components.JwPrimaryCapsule
 import com.hebeu.jw.ui.components.JwRollingText
 import com.hebeu.jw.ui.components.JwStatusTag
 import com.hebeu.jw.ui.components.JwTagKind
-import com.hebeu.jw.ui.components.formatUpdated
 import com.hebeu.jw.ui.components.jwPressable
-import com.hebeu.jw.ui.components.rememberJwTick
 import com.hebeu.jw.ui.theme.JwText
 import com.hebeu.jw.ui.theme.jwSemanticColors
 import androidx.compose.material3.IconButton
@@ -69,14 +67,12 @@ fun CampusScreen(
 ) {
     val summary by vm.parcelSummary.collectAsStateWithLifecycle()
     val power by vm.power.collectAsStateWithLifecycle()
-    val cardState by vm.card.state.collectAsStateWithLifecycle()
-    val tight = LocalJwLayout.current.widthDp < 360f || LocalDensity.current.fontScale > 1.2f
+    val context = LocalContext.current
     val lowPower = power.hasBinding && !power.estimate.stale && (power.estimate.low ||
         power.data.binding?.unitName == "元" && (power.estimate.remainingMilli ?: Long.MAX_VALUE) <= 5_000L)
     VisibleRefresh {
         vm.refreshParcelSummary()
         vm.refreshPower(force = false)
-        if (it || !isFresh(cardState.updatedAt, 5 * 60_000L)) vm.card.balance()
     }
     val cs = CampusTheme.colorScheme
 
@@ -91,7 +87,6 @@ fun CampusScreen(
         onRefresh = {
             vm.refreshParcelSummary()
             vm.refreshPower(force = true)
-            vm.card.balance()
         },
     ) {
         if (lowPower) item(key = "urgent-power") {
@@ -108,29 +103,14 @@ fun CampusScreen(
             }
         }
         item(key = "assets") {
-            // 两个服务无论连接与否都在同一个一级区块出现，避免查找「其他服务」。
-            val showPowerBalance = power.hasBinding && !lowPower
-            val showCardBalance = cardState.connected
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!tight && showPowerBalance && showCardBalance) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CampusCardTile(vm.card, Modifier.weight(1f).heightIn(min = BentoHeight)) { onOpenRoute("campus_card") }
-                        PowerBentoTile(power, Modifier.weight(1f).heightIn(min = BentoHeight)) { onOpenRoute("power") }
-                    }
-                } else {
-                    if (showPowerBalance) PowerBentoTile(power, Modifier.fillMaxWidth()) { onOpenRoute("power") }
-                    if (showCardBalance) CampusCardTile(vm.card, Modifier.fillMaxWidth()) { onOpenRoute("campus_card") }
-                }
-                if (!cardState.connected || !power.hasBinding) {
-                    CampusListSection(header = "校园资产") {
-                        if (!cardState.connected) {
-                            CampusListRow("校园卡", subtitle = "连接后查看余额与消费", chevron = true, onClick = { onOpenRoute("campus_card") })
-                        }
-                        if (!power.hasBinding) {
-                            CampusListRow("宿舍用电", subtitle = power.statusText, chevron = true, onClick = { onOpenRoute("power") })
-                        }
-                    }
-                }
+            if (power.hasBinding && !lowPower) {
+                PowerBentoTile(power, Modifier.fillMaxWidth()) { onOpenRoute("power") }
+            }
+            CampusListSection(header = "校园服务") {
+                CampusListRow("打开易校园 ↗", subtitle = "校园卡服务 · 将打开官方应用或下载页",
+                    chevron = true, onClick = { launchYixiaoyuan(context) })
+                if (!power.hasBinding) CampusListRow("宿舍用电", subtitle = power.statusText, chevron = true,
+                    onClick = { onOpenRoute("power") })
             }
         }
         item(key = "study") {
@@ -200,74 +180,6 @@ private fun ParcelHeroCard(summary: ParcelSummary, onOpenParcels: () -> Unit, on
                 )
                 JwPrimaryCapsule("选择取件平台", onClick = onOpenIdentity, icon = "qr-code")
             }
-        }
-    }
-}
-
-/** 校园卡方卡：余额原地显隐，数字等宽。 */
-@Composable
-private fun CampusCardTile(card: CardController, modifier: Modifier = Modifier, open: () -> Unit) {
-    val state by card.state.collectAsStateWithLifecycle()
-    val cs = CampusTheme.colorScheme
-    val tick = rememberJwTick()
-    val amount = when {
-        state.hidden -> "••••"
-        state.balance != null -> "¥ " + state.balance!!.toPlainString()
-        state.balanceLoading -> "查询中…"
-        else -> "—"
-    }
-    val caption = when {
-        !state.connected -> "公开版未接入"
-        state.demo -> "虚构数据 · 离线演示"
-        state.balanceError != null -> "点此重试"
-        state.balanceLoading -> "正在更新"
-        state.updatedAt == 0L -> "尚未获取余额"
-        else -> formatUpdated(state.updatedAt, false)
-    }
-    JwBentoCard(modifier = modifier, minHeight = BentoHeight, onClick = open) {
-        // 320dp 或大字号下卡片头放不下「图标 + 标题 + 显隐按钮」，先让掉装饰性图标
-        val tight = LocalJwLayout.current.widthDp < 360f || LocalDensity.current.fontScale > 1.1f
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!tight) {
-                JwIconBlock("credit-card", JwIconTrack.ACCENT, size = 30.dp, iconSize = 16.dp)
-                Spacer(Modifier.width(8.dp))
-            }
-            Text("校园卡", style = JwText.meta(), color = cs.onSurfaceVariant, maxLines = 1, modifier = Modifier.weight(1f))
-            if (state.connected) {
-                IconButton(enabled = !state.visibilityPending, onClick = { tick(); card.toggleHidden() }) {
-                    CampusIcon(
-                        if (state.hidden) "eye-off" else "eye",
-                        size = 18.dp,
-                        contentDescription = state.visibilityActionLabel,
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        JwRollingText(
-            text = amount,
-            style = JwText.metric(),
-            color = if (state.connected && state.balance != null && !state.hidden) cs.onSurface else cs.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(caption, style = JwText.meta(), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            JwStatusTag(
-                when {
-                    !state.connected -> "未登录"
-                    state.demo -> "演示数据"
-                    state.balanceError != null -> "更新失败"
-                    state.balanceLoading -> "查询中"
-                    state.updatedAt == 0L -> "未核对"
-                    else -> "已核对"
-                },
-                when {
-                    !state.connected -> JwTagKind.NEUTRAL
-                    state.balanceError != null -> JwTagKind.DANGER
-                    else -> JwTagKind.SUCCESS
-                },
-            )
         }
     }
 }

@@ -131,8 +131,8 @@ fun MineScreen(
 
         CampusListSection(header = "提醒与快捷方式") {
             MineRow(
-                "课前提醒",
-                "上课前通知",
+                "提醒中心",
+                "课前、待办和通知检测",
                 if (reminderOn) "提前 $reminderLead 分钟" else "未开启",
                 "bell-ring",
                 JwIconTrack.NEUTRAL,
@@ -150,7 +150,7 @@ fun MineScreen(
         CampusListSection(header = "账号与数据") {
             MineRow("教务账号", null, loggedIn?.username?.let { maskAccount(it) } ?: "未登录", "user-round", JwIconTrack.NEUTRAL) { onOpenRoute(SettingsGroup.ACCOUNT.route) }
             MineRow("校园服务管理", "快递 · 校园卡 · 宿舍用电", null, "package", JwIconTrack.NEUTRAL) { onOpenRoute(SettingsGroup.SERVICES.route) }
-            MineRow("缓存管理", "本地查询缓存", cacheText, "trash-2", JwIconTrack.NEUTRAL) { onOpenRoute(SettingsGroup.CACHE.route) }
+            MineRow("数据与备份", "同步状态、加密备份与缓存", cacheText, "trash-2", JwIconTrack.NEUTRAL) { onOpenRoute(SettingsGroup.CACHE.route) }
         }
 
         CampusListSection(

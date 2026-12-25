@@ -24,6 +24,9 @@ private val ocrLock = Mutex()
 
 /** Only the selected content URI is read. No screenshot, OCR transcript or URI is saved or transmitted. */
 internal suspend fun readScreenshot(context: Context, uri: Uri): List<LocalPickup> =
+    parseScreenshotText(readSelectedScreenshotText(context, uri), System.currentTimeMillis())
+
+internal suspend fun readSelectedScreenshotText(context: Context, uri: Uri): String =
     withContext(Dispatchers.IO) {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "请选择系统图片选择器中的截图" }
         val app = context.applicationContext
@@ -47,7 +50,7 @@ internal suspend fun readScreenshot(context: Context, uri: Uri): List<LocalPicku
                 bitmap.recycle()
             }
             currentCoroutineContext().ensureActive()
-            parseScreenshotText(text, System.currentTimeMillis())
+            text
         }
     }
 

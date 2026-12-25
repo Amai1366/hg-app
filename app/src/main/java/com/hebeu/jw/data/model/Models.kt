@@ -98,6 +98,8 @@ data class ScheduleData(
     val sessions: List<CourseSession> = emptyList(),
     val practical: List<CourseSession> = emptyList(),
     val rawJson: String = "",
+    val partialForChanges: Boolean = false,
+    val officialRowCountChecked: Boolean = false,
 ) {
     val maxPeriod: Int get() = ((sessions + practical).maxOfOrNull { it.endPeriod } ?: 12).coerceAtLeast(12)
     val maxWeek: Int get() = ((sessions + practical).maxOfOrNull { it.weeks.maxOrNull() ?: 0 } ?: 0).coerceIn(20, 30)
@@ -179,6 +181,8 @@ data class NoticeItem(
     /** 通知正文（正方通知栏 xxnr 字段），有正文时直接在原生详情页阅读，不再打开网页。 */
     val content: String = "",
     val truncated: Boolean = false,
+    /** 校方给出的稳定记录 ID；本地回退 ID 只用于列表渲染。 */
+    val serverId: Boolean = false,
 )
 
 /** 动态菜单 / 内置功能统一后的入口。 */

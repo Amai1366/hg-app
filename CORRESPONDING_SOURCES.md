@@ -163,3 +163,7 @@
 ## 再分发说明
 
 请将应用源码与依赖源码包的链接一并放在 APK 下载处，并保持可用。源码包中每个原始归档的校验值见 `SHA256SUMS`；配套包还提供精确坐标和制品/源文件校验清单。有关许可证边界见 [COPYRIGHT](COPYRIGHT.md)、[第三方说明](THIRD_PARTY_NOTICES.md) 及 [OCR 说明](OCR-NOTICES.md)。源代码可按各自适用的许可证修改和再分发。
+
+## 下一版本待归档（不属于上述 v5 安装包）
+
+共同空闲时间引入 ZXing Core 3.5.3（Apache-2.0）。发布包含该功能的 APK 前，除重新核对完整运行依赖列表外，需在该版本依赖源码配套包归档 [core-3.5.3-sources.jar](https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3-sources.jar)、[对应 tag 的构建文件及许可证](https://github.com/zxing/zxing/tree/zxing-3.5.3)，记录校验值。当前变更未发布，不应把 v5 的旧依赖包当作下一版本的完整对应源码。

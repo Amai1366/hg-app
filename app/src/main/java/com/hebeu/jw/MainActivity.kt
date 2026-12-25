@@ -18,6 +18,34 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.activity.enableEdgeToEdge
 
 class MainActivity : ComponentActivity() {
+    internal data class Share(val text: String = "", val image: android.net.Uri? = null)
+    internal val sharedNotice = androidx.compose.runtime.mutableStateOf<Share?>(null)
+
+    @Suppress("DEPRECATION")
+    private fun receiveShare(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        val value = runCatching {
+            when {
+                intent.type == "text/plain" -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                    ?.takeIf { it.isNotBlank() && it.length <= 5000 }?.let { Share(text = it) }
+                intent.type?.startsWith("image/") == true -> {
+                    val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+                        ?: intent.clipData?.let { if (it.itemCount == 1) it.getItemAt(0).uri else null }
+                    uri?.takeIf { it.scheme == "content" && it.authority != null &&
+                        !it.authority.orEmpty().startsWith(packageName) &&
+                        intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 }?.let { Share(image = it) }
+                }
+                else -> null
+            }
+        }.getOrNull()
+        intent.action = Intent.ACTION_MAIN
+        if (value == null) Toast.makeText(this, "请分享 5000 字以内的文字或一张可读取的截图", Toast.LENGTH_LONG).show()
+        else {
+            sharedNotice.value = value
+            openTab.value = "assistant" to System.nanoTime()
+        }
+    }
+
     private val openTab = MutableStateFlow<Pair<String, Long>?>(null)
     private var widgetPinRequested = false
     private var widgetPinJob: Job? = null
@@ -28,6 +56,7 @@ class MainActivity : ComponentActivity() {
         handleOpenTabIntent(intent)
         handleIdentityIntent(intent)
         handleWidgetIntent(intent)
+        receiveShare(intent)
         val container = (application as JwApp).container
         // 用户重新打开应用时恢复可能因强制停止而被系统取消的通知任务。
         if (container.reminders.enabled) container.reminders.reschedule()
@@ -57,6 +86,7 @@ class MainActivity : ComponentActivity() {
         handleOpenTabIntent(intent)
         handleIdentityIntent(intent)
         handleWidgetIntent(intent)
+        receiveShare(intent)
     }
 
     private fun handleWidgetIntent(intent: Intent?) {

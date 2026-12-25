@@ -29,12 +29,12 @@ class HomeLayoutTest {
         assertEquals(listOf("tasks", "quick"), clean.modules.take(2))
         assertEquals(HomeModule.allIds.size, clean.modules.size)
         assertEquals(setOf("tasks"), clean.hidden)
-        assertEquals(listOf("rooms", "new_todo", "parcel_identity", "campus_card"), clean.quickActions)
+        assertEquals(listOf("rooms", "new_todo", "parcel_identity", "exams"), clean.quickActions)
     }
 
     @Test fun legacyThreeSlotsPreserveOrderAndFillFromDefaults() {
         assertEquals(
-            listOf("rooms", "parcel_identity", "campus_card", "new_todo"),
+            listOf("rooms", "parcel_identity", "exams", "new_todo"),
             HomeLayoutStore.migrateLegacy(listOf("rooms", "bogus", "rooms")).quickActions,
         )
         assertEquals(
@@ -55,10 +55,10 @@ class HomeLayoutTest {
         val hidden = HomeLayoutStore.toggleHidden(layout, HomeModule.COURSE.id)
         assertTrue(HomeModule.COURSE.id in hidden.hidden)
         assertFalse(HomeModule.COURSE.id in HomeLayoutStore.toggleHidden(hidden, HomeModule.COURSE.id).hidden)
-        val swapped = HomeLayoutStore.setQuickAction(layout, 0, "campus_card")
-        assertEquals(listOf("campus_card", "rooms", "parcel_identity", "new_todo"), swapped.quickActions)
+        val swapped = HomeLayoutStore.setQuickAction(layout, 0, "exams")
+        assertEquals(listOf("exams", "rooms", "parcel_identity", "new_todo"), swapped.quickActions)
         val replaced = HomeLayoutStore.setQuickAction(layout, 0, "power")
-        assertEquals(listOf("power", "rooms", "campus_card", "new_todo"), replaced.quickActions)
+        assertEquals(listOf("power", "rooms", "exams", "new_todo"), replaced.quickActions)
         assertEquals(layout, HomeLayoutStore.setQuickAction(layout, 0, "unknown"))
     }
 
@@ -74,7 +74,7 @@ class HomeLayoutTest {
     @Test fun defaultShowsNearExamBeforeBalancesButPreservesCustomOrdering() {
         val defaults = HomeLayout()
         val visible = defaults.visibleModules()
-        assertTrue(visible.indexOf(HomeModule.UPCOMING) < visible.indexOf(HomeModule.CARD))
+        assertFalse(HomeModule.CARD in visible)
         assertTrue(visible.indexOf(HomeModule.UPCOMING) < visible.indexOf(HomeModule.POWER))
         val custom = defaults.copy(modules = listOf(
             "course", "quick", "power", "tasks", "campus_card", "parcels", "upcoming", "notices",
@@ -84,7 +84,7 @@ class HomeLayoutTest {
     }
 
     @Test fun existingLayoutGetsCampusCardNextToParcelsWithoutLosingPower() {
-        val raw = HomeLayout(modules = listOf("course", "quick", "tasks", "power", "parcels", "upcoming", "notices"))
+        val raw = HomeLayout(modules = listOf("course", "quick", "tasks", "power", "parcels", "upcoming", "notices"), hidden = setOf("notices"))
         val result = HomeLayoutStore.sanitize(raw)
         assertEquals(result.modules.indexOf("parcels") - 1, result.modules.indexOf("campus_card"))
         assertTrue(result.isVisible("power"))

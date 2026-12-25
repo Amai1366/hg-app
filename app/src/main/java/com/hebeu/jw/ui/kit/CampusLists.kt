@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hebeu.jw.ui.kit
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,7 +19,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable fun CampusListCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier = modifier, color = CampusTheme.colorScheme.surface, shape = CampusCorners.medium) {
+    val cs = CampusTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        color = cs.surface,
+        shape = CampusCorners.medium,
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = .60f)),
+    ) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }

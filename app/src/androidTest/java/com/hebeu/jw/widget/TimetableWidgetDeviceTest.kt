@@ -40,6 +40,43 @@ class TimetableWidgetDeviceTest {
         return task.get()
     }
 
+    @Test fun mintAndCompactStyleInflateOnLargeHost() {
+        val prefs = context.getSharedPreferences("jw_prefs", Context.MODE_PRIVATE)
+        val original = prefs.getInt("widget_style",0)
+        val options = Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,260)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,260)
+        }
+        try {
+            prefs.edit().putInt("widget_style",1).apply()
+            val small = inflate(TimetableWidgetProvider.render(context,schedule,monday,options))
+            assertNotNull(small.findViewById<View>(R.id.widget_small_root))
+            prefs.edit().putInt("widget_style",2).apply()
+            val full = inflate(TimetableWidgetProvider.render(context,schedule,monday,options))
+            assertNotNull(full.findViewById<View>(R.id.widget_root))
+            assertNotNull(full.background)
+        } finally { prefs.edit().putInt("widget_style",original).apply() }
+    }
+
+    @Test fun longPressLauncherShortcutOpensThisInstalledVariantNotTheProductionAccount() {
+        val shortcuts = requireNotNull(context.getSystemService(android.content.pm.ShortcutManager::class.java))
+        val pin = shortcuts.manifestShortcuts.single { it.id == "pin_timetable" }
+        val intent = requireNotNull(pin.intent)
+        assertEquals("com.hebeu.jw.action.PIN_TIMETABLE", intent.action)
+        val expected = ComponentName(context, com.hebeu.jw.MainActivity::class.java)
+        assertEquals(expected, intent.component)
+        assertEquals(expected, intent.resolveActivity(context.packageManager))
+    }
+
+    @Test fun managementQueriesSameProfileAndProviderAsSystemPicker() = kotlinx.coroutines.runBlocking {
+        val manager = AppWidgetManager.getInstance(context)
+        val provider = ComponentName(context, TimetableWidgetProvider::class.java)
+        val status = TimetableWidgetProvider.hostStatus(context)
+        assertEquals(true, status.registered)
+        assertEquals(manager.getAppWidgetIds(provider).size, status.count)
+        assertEquals(manager.isRequestPinAppWidgetSupported, status.supportsPin)
+    }
+
     @Test fun systemDiscoversOurHomeScreenProviderAndLoadsThePickerLayout() {
         val component = ComponentName(context, TimetableWidgetProvider::class.java)
         val info = AppWidgetManager.getInstance(context).installedProviders.single { it.provider == component }

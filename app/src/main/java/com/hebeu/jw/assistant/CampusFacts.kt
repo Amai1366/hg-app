@@ -251,7 +251,64 @@ internal class CampusFacts(
     private val power: suspend () -> PowerUiState,
     private val parcels: suspend () -> ParcelSummary,
     private val cachedSchedule: () -> MakeupContext?,
+    private val changeFeed: () -> com.hebeu.jw.changes.ChangeFeed = { com.hebeu.jw.changes.ChangeFeed() },
+    private val currentTerm: () -> String? = { null },
+    private val studyGap: (LocalDateTime) -> com.hebeu.jw.ui.StudyRoomGap? = { null },
 ) {
+    suspend fun localAnswer(question: String, now: LocalDateTime, previousPlan: DayPlanRequest? = null,
+                            memory: String = "", progress: (String) -> Unit = {}): Answer? {
+        if (Regex("今日总结|今天总结|每日总结|日总结|本周总结|每周总结|周总结|周报|日报|本周复盘|今日复盘").containsMatchIn(question))
+            return periodReport(todos(),now.toLocalDate(),"周" in question)
+        if (Regex("学业分析|成绩分析|分析成绩|成绩趋势|薄弱课程|哪门课.*注意|目标均分|绩点.*(?:达到|提升|影响)|平均需要考|均分.*学分").containsMatchIn(question)) {
+            progress("核对成绩与官方绩点…")
+            val result = repo.getGrades() as? LoadResult.Ok ?: return Answer("未取得成绩，请先同步成绩。")
+            val official = repo.getAcademicProgress() as? LoadResult.Ok
+            return gradeReview(result.data,official?.data?.gpa,question).copy(notice=
+                if (result.fromCache || official?.fromCache==true || result.warning!=null || official?.warning!=null) "含缓存或待核对数据，请以教务为准。" else "本机分析 · 以学校官方记录为准。")
+        }
+        if (Regex("考试倒计时|期末倒计时|期末还有|期末复习$").containsMatchIn(question)) {
+            progress("核对本学期考试…")
+            val term = (repo.getTerms() as? LoadResult.Ok)?.data?.current ?: return Answer("未取得学期。")
+            val result = repo.getExams(term) as? LoadResult.Ok ?: return Answer("未取得考试安排。")
+            return examReview(result.data,now.toLocalDate()).copy(notice=if (result.fromCache || result.warning!=null) "含缓存或待核对数据。" else null)
+        }
+        val plan = try { AssistantRules.dayPlan(question, now.toLocalDate(), previousPlan) } catch (_: java.time.DateTimeException) {
+            return Answer("日期无效，请检查年月日。")
+        }
+        if (plan != null) {
+            if (plan.day < now.toLocalDate()) return Answer("这一天已过去。请指定今天或以后的日期，或查询那天的课表。")
+            progress("正在核对课表、考试和作业截止…")
+            return coroutineScope {
+                // Isolate a failed source. Account changes still cancel the complete read.
+                suspend fun <T> safely(fetch: suspend () -> LoadResult<T>): LoadResult<T> = try { fetch() }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { LoadResult.Err("暂未取得") }
+                val terms = safely { repo.getTerms() }
+                val term = (terms as? LoadResult.Ok)?.data?.current
+                val courses = async { if (term == null) LoadResult.Err("未取得学期") else safely { repo.getSchedule(term) } }
+                val exams = async { if (term == null) LoadResult.Err("未取得学期") else safely { repo.getExams(term) } }
+                buildDayPlan(plan, PlanInputs(terms, courses.await(), exams.await(), edits(), todos(), memory), now)
+            }
+        }
+        return when (campusAction(question)) {
+        CampusAction.CHANGES -> localChanges(changeFeed())
+        CampusAction.COURSE_DUE -> localDeadlines(todos(), currentTerm(), now)
+        CampusAction.GAP_ROOMS -> {
+            val gap = studyGap(now)
+            if (gap == null || ("两节" in question && gap.periods.size != 2)) {
+                Answer("无法从已同步的课表和考试确认这个完整空档。请手动选择日期和节次。", localAction = "手动查空教室" to "rooms")
+            } else {
+                // Only the public room conditions go to the campus service. No model or task data is involved.
+                val query = Query(listOf(Source.ROOMS), date = gap.date, periods = gap.periods.first()..gap.periods.last(),
+                    mode = "range", limit = 12)
+                val found = read(query, question, now)
+                Answer("按已核对的空档查询", facts = found, localAction = "打开课间自习查询" to "rooms_gap")
+            }
+        }
+        null -> null
+        }
+    }
+
     fun conflicts(draft: Draft, makeup: MakeupContext?): String =
         (makeup ?: cachedSchedule())?.conflicts(draft, edits()).orEmpty()
 
@@ -503,7 +560,7 @@ internal class CampusFacts(
                         }
                         Source.CARD -> card(day, "消费" in question || "流水" in question).let { c ->
                             when {
-                                !c.connected -> throw FactUnavailable("公开版不接入真实校园卡，请在官方应用查询。")
+                                !c.connected -> throw FactUnavailable("校园卡请在官方「易校园」应用查询和刷码，本应用不接入校园卡账号。")
                                 c.hidden -> "余额已隐藏，请到校园卡页查看。"
                                 "消费" in question || "流水" in question -> if (c.day != day || c.entries == null) throw FactUnavailable("未能读取 $day 的流水：${c.historyError ?: "请在校园卡页核对"}。") else
                                     c.entries.map { "${it.occurred} ${it.place} ${it.amount} 元" }.summary(query)

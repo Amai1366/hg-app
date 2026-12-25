@@ -20,6 +20,10 @@ internal data class Answer(
     val queries: List<Query> = query?.let(::listOf).orEmpty(),
     val evidenceIds: List<String> = emptyList(),
     val suggestions: List<String> = emptyList(),
+    val localAction: Pair<String, String>? = null,
+    val trend: List<TermResult> = emptyList(),
+    val proposals: List<Draft> = emptyList(),
+    val dayPlan: DayPlanRequest? = null, // Retained on-device for date/part follow-ups; never included in model context.
 )
 
 /** Compact chat preview. Full results remain available on demand. */
@@ -67,6 +71,7 @@ internal class AssistantEngine(
         val private = AssistantRules.privateQuestion(q) || initial?.sources?.any { it.localOnly } == true
         if (local is Intent.Add && !AssistantRules.privateQuestion(q)) return Answer(local.draft.preview(), draft = local.draft)
         if (local is Intent.Hint) return Answer(local.text)
+        if (!private) studyCoaching(q, previous?.answer?.dayPlan, model, gateway, onProgress, checkAccount)?.let { return it }
 
         var calls = 0
         val records = linkedMapOf<Query, Fact>()

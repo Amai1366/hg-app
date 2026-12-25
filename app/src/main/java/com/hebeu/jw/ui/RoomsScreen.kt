@@ -76,7 +76,14 @@ fun RoomsScreen(
     onBack: () -> Unit,
     onOpenWeb: (String, String) -> Unit,
     presetCurrentPeriod: Boolean = false,
+    presetStudyGap: Boolean = false,
+    onOpenTask: ((String) -> Unit)? = null,
 ) {
+    var manual by rememberSaveable { mutableStateOf(false) }
+    if (presetStudyGap && !manual) {
+        StudyGapRooms(vm, onBack, onOpenTask) { manual = true }
+        return
+    }
     val state by vm.rooms.collectAsStateWithLifecycle()
     val home by vm.home.collectAsStateWithLifecycle()
     val options by vm.roomOptions.collectAsStateWithLifecycle()

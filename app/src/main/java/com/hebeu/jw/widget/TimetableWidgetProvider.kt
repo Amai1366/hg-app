@@ -35,10 +35,10 @@ import java.util.concurrent.Executors
 class TimetableWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
-        refreshAsync(context)
+        refreshAsync(context, notifiedIds = ids)
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) =
-        refreshAsync(context)
+        refreshAsync(context, notifiedIds = intArrayOf(id))
 
     override fun onDeleted(context: Context, ids: IntArray) = refreshAsync(context)
     override fun onDisabled(context: Context) = refreshAsync(context)
@@ -51,14 +51,14 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private fun refreshAsync(context: Context, pinned: Boolean = false) {
+    private fun refreshAsync(context: Context, pinned: Boolean = false, notifiedIds: IntArray = intArrayOf()) {
         val app = context.applicationContext
         val result = goAsync()
         refreshWorker.execute {
             try {
                 // Read the *current* IDs, sizes and account snapshot inside this serial queue.
                 // A slow pre-logout update must not land after a completed post-logout refresh.
-                val count = refreshInstalled(app)
+                val count = refreshInstalled(app, notifiedIds)
                 signalHostChange()
                 if (pinned && count > 0) Handler(Looper.getMainLooper()).post {
                     Toast.makeText(app, "课表小组件已添加", Toast.LENGTH_SHORT).show()
@@ -86,6 +86,20 @@ class TimetableWidgetProvider : AppWidgetProvider() {
 
         private fun component(context: Context) = ComponentName(context, TimetableWidgetProvider::class.java)
 
+        data class HostStatus(val count: Int?, val registered: Boolean?, val supportsPin: Boolean?)
+
+        suspend fun hostStatus(context: Context): HostStatus = withContext(Dispatchers.IO) {
+            val manager = context.getSystemService(AppWidgetManager::class.java)
+                ?: return@withContext HostStatus(null, false, false)
+            val provider = component(context)
+            HostStatus(
+                runCatching { manager.getAppWidgetIds(provider).size }.getOrNull(),
+                runCatching { manager.getInstalledProvidersForPackage(context.packageName, android.os.Process.myUserHandle())
+                    .any { it.provider == provider } }.getOrNull(),
+                runCatching { manager.isRequestPinAppWidgetSupported }.getOrNull(),
+            )
+        }
+
         suspend fun installedCount(context: Context): Int = withContext(Dispatchers.IO) {
             runCatching { AppWidgetManager.getInstance(context).getAppWidgetIds(component(context)).size }.getOrDefault(-1)
         }
@@ -112,10 +126,22 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             app.sendBroadcast(Intent(app, TimetableWidgetProvider::class.java).setAction(ACTION_TICK))
         }
 
-        private fun refreshInstalled(app: Context): Int {
+        private fun refreshInstalled(app: Context, notifiedIds: IntArray): Int {
             val manager = AppWidgetManager.getInstance(app) ?: return 0
-            val ids = manager.getAppWidgetIds(ComponentName(app, TimetableWidgetProvider::class.java))
-            ids.forEach { updateWidget(app, manager, it) }
+            // The first UPDATE can arrive before an OEM launcher's ID query reflects the binding.
+            val ids = (notifiedIds + manager.getAppWidgetIds(component(app))).distinct()
+            val snapshot = ScheduleSnapshotStore.load(app.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
+            val today = LocalDate.now(SCHOOL_ZONE)
+            for (id in ids) {
+                try {
+                    manager.updateAppWidget(id, render(app, snapshot, today, manager.getAppWidgetOptions(id)))
+                } catch (e: RuntimeException) {
+                    // One stale or malformed launcher size bundle must not starve the other widgets.
+                    Log.w("TimetableWidget", "Retry compact layout: ${e.javaClass.simpleName}")
+                    runCatching { manager.updateAppWidget(id, render(app, snapshot, today, Bundle())) }
+                        .onFailure { Log.w("TimetableWidget", "Compact update failed: ${it.javaClass.simpleName}") }
+                }
+            }
             // 没有小组件时不再保留切换闹钟
             if (ids.isEmpty()) cancelTick(app) else scheduleNextTick(app)
             return ids.size
@@ -160,22 +186,22 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             pi.cancel()
         }
 
-        private fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val snapshot = ScheduleSnapshotStore.load(prefs)
-            val views = render(context, snapshot, LocalDate.now(SCHOOL_ZONE), manager.getAppWidgetOptions(widgetId))
-            manager.updateAppWidget(widgetId, views)
-        }
-
         /** The launcher supplies a range across rotations, not the current widget height. */
         internal fun render(context: Context, snapshot: ReminderSnapshot?, today: LocalDate, options: Bundle): RemoteViews {
             val week = snapshot?.takeIf { ScheduleSnapshotStore.inTerm(it, today) }?.let { ScheduleSnapshotStore.weekOn(it, today) }
             val sessions = snapshot?.let { ScheduleSnapshotStore.sessionsOn(it, today) }.orEmpty()
             val contentPi = openTimetablePendingIntent(context)
-            fun forHeight(height: Int) = if (height <= 150) {
+            val style = context.getSharedPreferences("jw_prefs",Context.MODE_PRIVATE).getInt("widget_style",0)
+            fun forHeight(height: Int): RemoteViews {
+                val compact = height <= 150 || style == 1
+                val views = if (compact) {
                 buildSmall(context, snapshot, week, today, sessions, contentPi)
             } else {
                 buildFull(context, snapshot, week, today, sessions, height, contentPi)
+                }
+                if (style == 2) views.setInt(if (compact) R.id.widget_small_root else R.id.widget_root,
+                    "setBackgroundResource", R.drawable.widget_mint)
+                return views
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 @Suppress("DEPRECATION")
@@ -195,6 +221,11 @@ class TimetableWidgetProvider : AppWidgetProvider() {
                 else RemoteViews(forHeight(landscape), forHeight(portrait))
         }
 
+        private fun studyLabel(snapshot: ReminderSnapshot?, day: LocalDate): String {
+            val count = snapshot?.studyDays?.count { it==day.toEpochDay() } ?: 0
+            return if (count>0) " · 学习 $count 项" else ""
+        }
+
         private fun buildSmall(
             context: Context,
             snapshot: com.hebeu.jw.notify.ReminderSnapshot?,
@@ -206,7 +237,7 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_timetable_small)
             views.setOnClickPendingIntent(R.id.widget_small_root, contentPi)
             val weekdayText = "周" + WEEKDAY_CN.getOrElse(today.dayOfWeek.value - 1) { "" }
-            val weekText = week?.takeIf { it > 0 }?.let { "第 $it 周 · $weekdayText" + if (snapshot?.estimated == true) "（待核对）" else "" } ?: weekdayText
+            val weekText = week?.takeIf { it > 0 }?.let { "第 $it 周 · $weekdayText" + if (snapshot?.estimated == true) "（待核对）" else "" }.let { if (it==null) weekdayText else it+studyLabel(snapshot,today) }
 
             when {
                 snapshot == null -> {
@@ -273,7 +304,7 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             val weekdayText = "周" + WEEKDAY_CN.getOrElse(today.dayOfWeek.value - 1) { "" }
             val title = week?.takeIf { it > 0 }?.let { "第 $it 周 · $weekdayText" + if (snapshot?.estimated == true) "（待核对）" else "" } ?: weekdayText
             views.setTextViewText(R.id.widget_title, title)
-            views.setTextViewText(R.id.widget_sub, if (snapshot == null || week == null) "待同步" else "共 ${sessions.size} 节")
+            views.setTextViewText(R.id.widget_sub, if (snapshot == null || week == null) "待同步" else "共 ${sessions.size} 节"+studyLabel(snapshot,today))
             views.removeAllViews(R.id.widget_rows)
 
             if (snapshot == null) {

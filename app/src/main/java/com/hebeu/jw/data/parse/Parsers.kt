@@ -450,13 +450,14 @@ fun parseNotices(jsonText: String?, html: String?): List<NoticeItem> {
                 val content = fullContent.take(64_000)
                 val date = o.text("cjsj", "fbsj", "fbrq", "fbsjstr", "time", "rq").take(19)
                 val url = o.text("url", "wz", "lj", "link")
-                val id = o.text("id", "w_id", "xwid", "tzggid", "noticeId").ifEmpty {
+                val explicitId = o.text("id", "w_id", "xwid", "tzggid", "noticeId")
+                val id = explicitId.ifEmpty {
                     java.util.UUID.nameUUIDFromBytes(listOf(title, date, url, content.takeIf { date.isEmpty() && url.isEmpty() }.orEmpty()).joinToString("\u0000").toByteArray()).toString()
                 }
                 out.add(
                     NoticeItem(
                         id = id, title = title, date = date, url = url,
-                        summary = content.take(200), content = content, truncated = fullContent.length > content.length,
+                        summary = content.take(200), content = content, truncated = fullContent.length > content.length, serverId = explicitId.isNotBlank(),
                     )
                 )
             }

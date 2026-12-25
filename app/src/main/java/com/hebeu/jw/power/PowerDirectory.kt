@@ -20,7 +20,7 @@ data class PowerBuilding(val id: String, val name: String)
 data class PowerFloor(val id: String, val name: String)
 data class PowerRoom(val id: String, val name: String, val code: String = "")
 
-/** 离线示例房间数据结构。 */
+/** 房间信息：余额单位为元；离线演示复用同一结构。 */
 data class PowerRoomInfo(
     val roomId: String,
     val balanceMilli: Long,
@@ -34,7 +34,7 @@ data class PowerRoomInfo(
     val sampledAt: Long? = null,
 )
 
-/** 离线示例房间数据结构。 */
+/** 一条充值记录。 */
 data class PowerPayRecord(
     val moneyMilli: Long,
     val at: Long,
@@ -44,6 +44,7 @@ data class PowerPayRecord(
 
 const val POWER_SOURCE_NAME = "空调有电了"
 const val POWER_SOURCE_NOTE = "读数由「空调有电了」系统不定时采集，非实时值，仅供参考"
+const val POWER_MINI_PROGRAM_LINK = "#小程序://空调有电了/NGDjZFJYMK9psRt"
 
 /** 允许负号与千分位的余额解析，结果以千分之一为单位。 */
 fun parseBalanceMilli(raw: String): Long? {
@@ -60,7 +61,7 @@ fun parseSchoolDateTime(text: String): Long? = runCatching {
         .atZone(SCHOOL_ZONE).toInstant().toEpochMilli()
 }.getOrNull()
 
-/** 离线示例房间数据结构。 */
+/** 离线示例及导入结果的 JSON 解析。 */
 object ElepayJson {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 

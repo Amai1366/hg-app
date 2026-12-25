@@ -106,13 +106,29 @@ object ScheduleResolver {
             val d = LocalDate.ofEpochDay(epochDay)
             return !d.isBefore(monday) && !d.isAfter(sunday)
         }
+        // Existing edits include the old room in their key. Only rematch an otherwise
+        // identical, uniquely identifiable session on this date; never edit the stored choice.
+        fun withoutRoom(key: String): Pair<String,String>? {
+            val at=key.lastIndexOf('@')
+            if(at<=0 || key.substring(at+1).toLongOrNull()==null) return null
+            val session=key.substring(0,at)
+            if(session.count { it=='\u001f' }!=8) return null
+            return session.substringBeforeLast('\u001f') to key.substring(at+1)
+        }
+        val sessions=(schedule.sessions+schedule.practical).filter {
+            it.weekday in 1..7 && it.startPeriod>0 && it.endPeriod>=it.startPeriod && week in it.weeks
+        }
+        val oldShapes=(moves.keys+cancels).mapNotNull(::withoutRoom).groupingBy { it }.eachCount()
+        val newShapes=sessions.mapNotNull { withoutRoom(occurrenceKey(it,monday.plusDays(it.weekday-1L))) }
+            .groupingBy { it }.eachCount()
         val out = ArrayList<Occurrence>()
-        for (c in schedule.sessions + schedule.practical) {
+        for (c in sessions) {
             if (c.weekday !in 1..7 || c.startPeriod <= 0 || c.endPeriod < c.startPeriod) continue
             if (week !in c.weeks) continue
             val date = monday.plusDays((c.weekday - 1).toLong())
             val key = occurrenceKey(c, date)
-            if (key in cancels || key in moves) continue
+            val shape=withoutRoom(key)
+            if (key in cancels || key in moves || (shape!=null && oldShapes[shape]==1 && newShapes[shape]==1)) continue
             out += Occurrence(
                 key = key, date = date, startPeriod = c.startPeriod, endPeriod = c.endPeriod, name = c.name,
                 teacher = c.teacher, room = c.room, campus = c.campus, courseCode = c.courseCode,
@@ -253,6 +269,9 @@ class ScheduleEditStore(
     fun save(account: String, edits: List<ScheduleEdit>) {
         prefs.edit { putString(key(account), json.encodeToString(edits)) }
     }
+
+    internal fun commitRestore(account: String, edits: List<ScheduleEdit>): Boolean =
+        prefs.edit().putString(key(account), json.encodeToString(edits)).commit()
 
     fun clear(account: String) {
         prefs.edit { remove(key(account)) }

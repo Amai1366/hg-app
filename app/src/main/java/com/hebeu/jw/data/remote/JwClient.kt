@@ -121,6 +121,31 @@ class JwClient(
         return execute(request.build(), noRedirect, ::result)
     }
 
+    /** Decode the original bytes before the native progress parser sees any text. */
+    internal suspend fun academicProgressHtml(): String {
+        val req = request(PROGRESS_PATH, HOME).get().build()
+        return execute(req) { response ->
+            val actual = response.request.url
+            if (actual.scheme != req.url.scheme || actual.host != req.url.host || actual.port != req.url.port) {
+                throw ResponseFormatException("学业情况未返回教务原页面，请稍后重试")
+            }
+            if (actual.encodedPath == "/xtgl/login_slogin.html") throw SessionExpiredException()
+            val metadata = HttpResult(response.code, actual.toString(), "", response.header("Content-Type").orEmpty(),
+                response.header("Location"), response.header("Retry-After"))
+            if (!response.isSuccessful) metadata.requireBusinessPage()
+            if (actual.encodedPath != req.url.encodedPath) {
+                throw ResponseFormatException("教务返回了其他页面，未读取学业情况，请重试或查看原网页")
+            }
+            val html = ProgressPageEncoding.decode(response.body?.bytes() ?: byteArrayOf(), metadata.contentType)
+            val page = metadata.copy(body = html).requireBusinessPage().body
+            // A 200 JSON status message or proxy text is not an official academic record.
+            if (!page.trimStart().startsWith('<') || metadata.contentType.substringBefore(';').trim().endsWith("json", true)) {
+                throw ResponseFormatException("学校未返回学业情况网页，请刷新或查看下方教务原网页")
+            }
+            page
+        }
+    }
+
     suspend fun probeLoginPage() { fetchLoginForm() }
 
     private suspend fun fetchLoginForm(): LoginForm {
@@ -218,6 +243,7 @@ class JwClient(
 
     companion object {
         const val BASE = "https://jwglxxfwpt.hebeu.edu.cn"
+        const val PROGRESS_PATH = "/xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default"
         const val HOME_PATH = "/xtgl/index_initMenu.html?jsdm=xs"
         const val PROFILE_PATH = "/xsxxxggl/xsgrxxwh_cxXsgrxx.html?doType=query&gnmkdm=N100801"
         const val HOME = BASE + HOME_PATH

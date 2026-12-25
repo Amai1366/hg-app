@@ -69,6 +69,7 @@ fun GradesScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
         vm.loadProgress(it)
     }
     var detail by remember { mutableStateOf<GradeItem?>(null) }
+    var showProjection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     val cs = CampusTheme.colorScheme
     val terms = remember(state.grades) {
@@ -162,6 +163,11 @@ fun GradesScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
                     }
                 }
 
+                CampusListSection {
+                    CampusListRow("学期趋势与目标试算", subtitle = "查看各学期均分，估算后续课程所需分数", chevron = true,
+                        onClick = { showProjection = true })
+                }
+
                 // 成绩分组列表
                 filtered.groupBy { it.termKey }.values.forEach { group ->
                     val termLabel = if (state.selectedTerm == null) shortTerm(group.first().termLabel) else "成绩明细"
@@ -188,6 +194,7 @@ fun GradesScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
         JwBottomSpacer()
     }
 
+    if (showProjection && state.grades.isNotEmpty()) AcademicProjectionSheet(state.grades) { showProjection = false }
     detail?.let { g ->
         CampusSheet(onDismiss = { detail = null }) {
             CampusSheetHeader(title = g.courseName)

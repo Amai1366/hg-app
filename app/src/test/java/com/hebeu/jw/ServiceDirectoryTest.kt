@@ -60,10 +60,10 @@ class ServiceDirectoryTest {
             assertNotNull(id, entry)
             assertTrue(id, entry!!.pinnable)
         }
-        assertEquals(listOf("取件平台", "空闲教室", "校园卡", "记作业"), ServiceDirectory.quickEntries(ServiceDirectory.DEFAULT_QUICK_ACTIONS).map { ServiceDirectory.quickLabel(it) })
+        assertEquals(listOf("取件平台", "空闲教室", "考试安排", "记作业"), ServiceDirectory.quickEntries(ServiceDirectory.DEFAULT_QUICK_ACTIONS).map { ServiceDirectory.quickLabel(it) })
         val defaults = ServiceDirectory.DEFAULT_QUICK_ACTIONS
         fun icons(ids: List<String>) = ServiceDirectory.quickEntries(ids).map { functionIconName(it.iconKey) }
-        val expected = listOf("qr-code", "door-open", "credit-card", "square-pen")
+        val expected = listOf("qr-code", "door-open", "calendar-check-2", "square-pen")
         assertEquals(expected, icons(defaults))
         assertEquals(expected.reversed(), icons(defaults.reversed()))
         assertEquals("zap", icons(listOf("power") + defaults.drop(1)).first())

@@ -28,8 +28,8 @@ object CampusTheme {
 
 object CampusCorners {
     val full = CircleShape
-    val small = RoundedCornerShape(8.dp)
-    val medium = RoundedCornerShape(14.dp)
+    val small = RoundedCornerShape(10.dp)
+    val medium = RoundedCornerShape(18.dp)
     val extraLarge = RoundedCornerShape(26.dp)
 }
 
@@ -67,7 +67,16 @@ fun CampusTheme(mode: CampusSchemeMode, translucent: Boolean, content: @Composab
         }
     }
     val colors = remember(dark) { (if (dark) darkColorScheme() else lightColorScheme()).campusColors() }
-    MaterialTheme(colorScheme = colors) {
+    MaterialTheme(
+        colorScheme = colors,
+        shapes = Shapes(
+            extraSmall = RoundedCornerShape(6.dp),
+            small = CampusCorners.small,
+            medium = CampusCorners.medium,
+            large = RoundedCornerShape(22.dp),
+            extraLarge = CampusCorners.extraLarge,
+        ),
+    ) {
         CompositionLocalProvider(LocalCampusTranslucent provides translucent, LocalContentColor provides colors.onSurface) {
             content()
         }

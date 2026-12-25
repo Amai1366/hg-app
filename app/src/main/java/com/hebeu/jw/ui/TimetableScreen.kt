@@ -8,6 +8,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +63,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import com.hebeu.jw.data.repo.AuthState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hebeu.jw.data.model.PeriodClock
 import com.hebeu.jw.data.model.SCHOOL_ZONE
@@ -69,6 +77,11 @@ import com.hebeu.jw.data.model.ScheduleData
 import com.hebeu.jw.data.model.Term
 import com.hebeu.jw.data.model.weekMonday
 import com.hebeu.jw.data.model.weekdayName
+import com.hebeu.jw.assistant.StudyCourse
+import com.hebeu.jw.assistant.StudyNote
+import com.hebeu.jw.assistant.courseForOccurrence
+import com.hebeu.jw.assistant.examMatches
+import com.hebeu.jw.assistant.studyCourses
 import com.hebeu.jw.schedule.IcsExport
 import com.hebeu.jw.schedule.Occurrence
 import com.hebeu.jw.schedule.ScheduleEdit
@@ -86,7 +99,7 @@ import com.hebeu.jw.ui.components.Pill
 import com.hebeu.jw.ui.theme.CourseColors
 import com.hebeu.jw.ui.theme.JwText
 import com.hebeu.jw.ui.theme.courseColors
-import java.io.File
+import java.io.OutputStream
 import java.time.LocalDate
 import kotlin.math.abs
 import androidx.compose.material3.IconButton
@@ -110,14 +123,27 @@ fun TimetableScreen(
     onListModeChange: (Boolean) -> Unit,
     onOpenSettings: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
-    onNewTodo: (String) -> Unit = {},
+    onSharedTime: () -> Unit = {},
+    onNewTodo: (Occurrence) -> Unit = {},
 ) {
     val state by vm.timetable.collectAsStateWithLifecycle()
     val edits by vm.scheduleEdits.collectAsStateWithLifecycle()
     VisibleRefresh { vm.ensureTimetableLoaded(it) }
     val context = LocalContext.current
 
-    var detail by remember { mutableStateOf<Occurrence?>(null) }
+    val tasks by vm.todos.collectAsStateWithLifecycle()
+    val tests by vm.exams.collectAsStateWithLifecycle()
+    val desk by vm.assistant.state.collectAsStateWithLifecycle()
+    val auth by vm.authState.collectAsStateWithLifecycle()
+    val owner = (auth as? com.hebeu.jw.data.repo.AuthState.LoggedIn)?.username.orEmpty()
+    val colors = remember(owner) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    fun colorKey(name: String) = "course_hue_" + java.security.MessageDigest.getInstance("SHA-256")
+        .digest("$owner/$name".toByteArray()).joinToString("") { "%02x".format(it) }
+    fun tint(name: String) = colors[name] ?: vm.prefs.getString(colorKey(name),null) ?: name
+    var scale by rememberSaveable { mutableStateOf(vm.prefs.getFloat("grid_scale",1f).coerceIn(.85f,1.8f)) }
+    val choices = remember(state.schedule) { studyCourses(state.schedule) }
+    var library by remember(owner,state.term) { mutableStateOf<Pair<StudyCourse,StudyNote?>?>(null) }
+    var detail by remember(owner,state.term) { mutableStateOf<Occurrence?>(null) }
     var adjustingKey by rememberSaveable { mutableStateOf<String?>(null) }
     var overlapping by remember { mutableStateOf<List<Occurrence>>(emptyList()) }
     var addingMakeup by rememberSaveable { mutableStateOf(false) }
@@ -140,6 +166,41 @@ fun TimetableScreen(
     val activeEdits = edits.filter { it.termKey == state.term?.key && !it.undone }
     val termEdits = edits.filter { it.termKey == state.term?.key }
 
+    val shareScope = rememberCoroutineScope()
+    var shareBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(context.cacheDir) {
+        withContext(Dispatchers.IO) { TimetableShareFiles.prune(context.cacheDir) }
+    }
+    fun shareSnapshot(format: TimetableShareFiles.Format, mime: String, name: String, chooser: String,
+                      success: String? = null, writer: (OutputStream) -> Unit) {
+        if (shareBusy) return
+        val session = vm.authState.value as? AuthState.LoggedIn ?: return
+        if (session.username != owner) return
+        shareBusy = true
+        shareScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    TimetableShareFiles.create(context.cacheDir, format, writer)
+                }
+                val current = vm.authState.value as? AuthState.LoggedIn
+                if (current == null || current.username != session.username || current.demo != session.demo) {
+                    // Never offer a snapshot computed before logout or an account change.
+                    file.delete()
+                    return@launch
+                }
+                try {
+                    val send = timetableSendIntent(context, file, mime, name)
+                    context.startActivity(Intent.createChooser(send, chooser))
+                    if (success != null) message = success
+                } catch (failure: Exception) {
+                    file.delete()
+                    throw failure
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { message = "未能生成或分享文件，请检查可用空间及分享应用。" }
+            finally { shareBusy = false }
+        }
+    }
     fun exportIcs() {
         val raw = state.schedule
         if (raw == null) {
@@ -153,24 +214,10 @@ fun TimetableScreen(
             message = if (result.omitted > 0) "有 ${result.omitted} 个课次缺少可导出的时间，未生成空日历。" else "未来 30 天没有可导出的课次。"
             return
         }
-        runCatching {
-            val ics = result.content
-            val file = File(context.cacheDir, "exports/timetable.ics")
-            file.parentFile?.mkdirs()
-            file.writeText(ics, Charsets.UTF_8)
-            val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/calendar"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "HUE助手课表")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, "导出课表日历"))
-        }.onSuccess {
-            message = "已生成未来 30 天共 ${result.written} 个课次的 .ics 日历文件，可在目标应用保存。" +
-                if (result.omitted > 0) " 另有 ${result.omitted} 个时间未知或重复课次未写入。" else ""
-        }.onFailure {
-            message = "无法生成或分享日历文件：${it.message ?: "未知错误"}"
+        val success = "已生成未来 30 天共 ${result.written} 个课次的 .ics 日历文件，可在目标应用保存。" +
+            if (result.omitted > 0) " 另有 ${result.omitted} 个时间未知或重复课次未写入。" else ""
+        shareSnapshot(TimetableShareFiles.Format.CALENDAR, "text/calendar", "timetable.ics", "导出课表日历", success) {
+            it.write(result.content.toByteArray(Charsets.UTF_8))
         }
     }
 
@@ -190,8 +237,24 @@ fun TimetableScreen(
                     CampusIcon("ellipsis", contentDescription = "更多")
                 }
                 DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                    DropdownMenuItem(text = { Text("双指缩放 · 恢复原始行高") }, onClick = {
+                        moreMenu = false
+                        scale = 1f
+                        vm.prefs.edit().remove("grid_scale").apply()
+                    })
+                    DropdownMenuItem(text = { Text("分享本周图片 · 仅课程与教室") }, enabled = !shareBusy && occurrences.isNotEmpty(), onClick = {
+                        moreMenu = false
+                        val week = state.selectedWeek
+                        shareSnapshot(TimetableShareFiles.Format.WEEK, "image/png", "week-$week.png", "分享本周已排课表") {
+                            writeWeekImage(it, week, occurrences)
+                        }
+                    })
                     DropdownMenuItem(
-                        text = { Text("导出日历（.ics）") },
+                        text = { Text("一起有空 · 课表忙闲分享") },
+                        onClick = { moreMenu = false; onSharedTime() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("导出日历（.ics）") }, enabled = !shareBusy,
                         onClick = { moreMenu = false; exportIcs() },
                     )
                     DropdownMenuItem(
@@ -278,6 +341,9 @@ fun TimetableScreen(
                 } else {
                     item {
                         TimetableGrid(
+                            scale = scale, tint = ::tint,
+                            onScale = { scale = it },
+                            saveScale = { vm.prefs.edit().putFloat("grid_scale", scale).apply() },
                             occurrences = occurrences,
                             pendingCount = pending.size,
                             week = state.selectedWeek,
@@ -303,7 +369,7 @@ fun TimetableScreen(
                                     CourseMenuAction.DETAIL -> detail = occ
                                     CourseMenuAction.ADJUST -> adjustingKey = occ.key
                                     CourseMenuAction.CANCEL -> confirmCancel = occ
-                                    CourseMenuAction.TODO -> onNewTodo(occ.name)
+                                    CourseMenuAction.TODO -> onNewTodo(occ)
                                 }
                             },
                             height = gridHeight,
@@ -337,12 +403,57 @@ fun TimetableScreen(
                     if (occ.className.isNotEmpty()) DetailRow("教学班", occ.className)
                     if (occ.courseCode.isNotEmpty()) DetailRow("课程代码", occ.courseCode)
                     if (occ.credit.isNotEmpty()) DetailRow("学分", occ.credit)
+                    if (PeriodClock.hasTimes(occ.startPeriod,occ.endPeriod)) {
+                        val end = PeriodClock.endMin(occ.endPeriod)
+                        val start = PeriodClock.startMin(occ.startPeriod)
+                        DetailRow("时间", PeriodClock.timeText(start)+" – "+PeriodClock.timeText(end) +
+                            if (occ.date == LocalDate.now(SCHOOL_ZONE) && nowMin in start until end) " · 还有 ${end-nowMin} 分钟下课" else "")
+                    }
+                }
+                CampusListSection(header = "本课工作台") {
+                    val binding = remember(state.schedule,occ) { courseForOccurrence(state.schedule,occ) }
+                    val linked = tasks.filter { task -> binding != null && task.lesson?.let {
+                        it.term == binding.term && it.course == binding.course
+                    } == true }
+                    val manual = tasks.filter { it.lesson == null && it.courseName.trim() == occ.name.trim() }
+                    DetailRow("随课待办", "${linked.count { !it.done }} 项未完成 · ${linked.count { it.done }} 项已完成")
+                    linked.filterNot { it.done }.sortedBy { it.dueAt ?: Long.MAX_VALUE }.forEach { task ->
+                        DetailRow(task.title, task.dueAt?.let { com.hebeu.jw.todo.formatTodoDateTime(it) } ?: "未定截止")
+                    }
+                    if (manual.isNotEmpty()) {
+                        DetailRow("同名待办", "${manual.size} 项 · 学期未核实，不计入随课任务")
+                        manual.filterNot { it.done }.sortedBy { it.dueAt ?: Long.MAX_VALUE }.take(3).forEach {
+                            DetailRow(it.title,it.dueAt?.let { due -> com.hebeu.jw.todo.formatTodoDateTime(due) } ?: "未定截止")
+                        }
+                    }
+                    val matching = tests.exams.filter { binding?.examMatches(it,tests.term?.key,choices) == true }
+                    matching.forEach {
+                        DetailRow("考试", listOf(it.date,it.time,it.room).filter(String::isNotBlank).joinToString(" · "))
+                    }
+                    if (tests.term == state.term && tests.exams.any { it.courseName == occ.name && it !in matching })
+                        DetailRow("同名考试", "场次无法确认为本课，请到考试安排核对")
+                    if(binding==null) DetailRow("课程资料","学期或教学班身份不全，暂不自动关联资料")
+                    else {
+                        val notes = desk.desk.notes.filter { it.binding == binding }
+                        notes.forEach { n ->
+                            CampusListRow(n.title,subtitle=n.reviewedAt?.let { "上次复习 · "+com.hebeu.jw.todo.formatTodoDateTime(it) } ?: "查看课件与原文自测",
+                                onClick={library=binding to n},chevron=true)
+                        }
+                        CampusListRow("管理本课资料",subtitle="${notes.size} 份 · 添加讲义或关联原有资料",
+                            onClick={library=binding to null},chevron=true)
+                    }
+                    CampusListRow("课程配色", subtitle = "点击换色 · 仅影响本机周视图", onClick = {
+                        val next = ((tint(occ.name).hashCode() and 7) + 1) % 8
+                        val seed = ('H'.code + next).toChar().toString()
+                        colors[occ.name] = seed
+                        vm.prefs.edit().putString(colorKey(occ.name),seed).apply()
+                    }, trailing = { Box(Modifier.size(26.dp).background(courseColors(tint(occ.name)).fg, androidx.compose.foundation.shape.CircleShape)) })
                 }
                 CampusListSection(footer = "调课、停课与补课只影响本机，不写回教务；作业截止时间不随调课改变。") {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         JwTextAction("记作业", onClick = {
                             detail = null
-                            onNewTodo(occ.name)
+                            onNewTodo(occ)
                         })
                         JwTextAction("调整时间", onClick = {
                             detail = null
@@ -361,6 +472,9 @@ fun TimetableScreen(
         }
     }
 
+    library?.let { (course, note) ->
+        CourseLibraryDialog(desk, vm.assistant, choices, scopeCourse=course, initial=note, onDismiss={library=null})
+    }
     if (overlapping.isNotEmpty()) {
         AlertDialog(onDismissRequest = { overlapping = emptyList() }, title = { Text("选择重叠的课程") },
             text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
@@ -593,6 +707,7 @@ private fun ToggleSegment(label: String, selected: Boolean, onClick: () -> Unit)
 
 @Composable
 private fun TimetableGrid(
+    scale: Float, onScale: (Float) -> Unit, saveScale: () -> Unit, tint: (String) -> String,
     occurrences: List<Occurrence>,
     pendingCount: Int,
     week: Int,
@@ -611,6 +726,7 @@ private fun TimetableGrid(
     height: Dp = 520.dp,
 ) {
     val cs = CampusTheme.colorScheme
+    val currentScale = androidx.compose.runtime.rememberUpdatedState(scale)
     val maxPeriod = maxOf(12, occurrences.maxOfOrNull { it.endPeriod } ?: 12)
     val scroll = rememberScrollState()
     val dayNames = listOf("一", "二", "三", "四", "五", "六", "日")
@@ -669,12 +785,21 @@ private fun TimetableGrid(
                         val slop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            var zooming = false
                             var dx = 0f
                             var dy = 0f
                             var decided = false
                             var horizontal = false
                             while (true) {
                                 val event = awaitPointerEvent()
+                                if (event.changes.count { it.pressed } >= 2) {
+                                    zooming = true
+                                    val ratio = event.calculateZoom()
+                                    if (ratio.isFinite()) onScale((currentScale.value * ratio).coerceIn(.85f,1.8f))
+                                    event.changes.forEach { it.consume() }
+                                    continue
+                                }
+                                if (zooming) { horizontal = false; saveScale(); break }
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed) break
                                 dx += change.positionChange().x
@@ -696,7 +821,7 @@ private fun TimetableGrid(
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     // 高度充足时（平板 / 桌面窗口）把节次拉高铺满可视区域；手机保持 56dp 紧凑节高
-                    val periodHeight = (maxHeight / maxPeriod).coerceIn(56.dp, 92.dp)
+                    val periodHeight = (maxHeight / maxPeriod).coerceIn(56.dp, 92.dp) * scale
                     val wide = maxWidth >= 560.dp
                     val gridLine = cs.outlineVariant.copy(alpha = 0.5f)
                     val todayTint = cs.primaryContainer.copy(alpha = 0.22f)
@@ -732,7 +857,7 @@ private fun TimetableGrid(
                                             }
                                         }
                                         occurrences.filter { it.weekday == day && it.startPeriod > 0 }.forEach { c ->
-                                            val col = courseColors(c.name)
+                                            val col = courseColors(tint(c.name))
                                             val span = (c.endPeriod - c.startPeriod + 1).coerceAtLeast(1)
                                             val top = periodHeight * (c.startPeriod - 1)
                                             val h = periodHeight * span
@@ -792,7 +917,7 @@ private fun TimetableGrid(
                                 .background(cs.scrim.copy(alpha = 0.32f))
                                 .clickable(role = Role.Button, onClickLabel = "关闭菜单", onClick = onDismissMenu),
                         )
-                        val lifted = courseColors(menu.name)
+                        val lifted = courseColors(tint(menu.name))
                         Column(
                             Modifier
                                 .offset(x = blockX, y = blockY - scrollDp)

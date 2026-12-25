@@ -7,17 +7,44 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Only explicitly requested demo/personal preview APKs can include local rendered derivative art.
+val privatePetSource = providers.gradleProperty("privatePetAssetsDir").orNull?.let {
+    rootProject.file(it).canonicalFile.also { directory ->
+        val ignored = rootProject.file(".artifacts").canonicalFile
+        require(directory.toPath().startsWith(ignored.toPath()) && directory.isDirectory) {
+            "privatePetAssetsDir must be an existing, ignored .artifacts subdirectory"
+        }
+        val expected = setOf("ART-LICENSE.txt") + listOf("tororo", "hijiki").flatMap { cat ->
+            listOf("still", "idle", "idle2", "tap", "greet", "groom", "happy").map { clip -> "$cat-$clip.webp" }
+        }
+        val art = directory.resolve("hue-private-pet")
+        require(directory.listFiles()?.map { it.name }?.toSet() == setOf("hue-private-pet") &&
+            art.listFiles()?.map { it.name }?.toSet() == expected &&
+            art.listFiles()?.all { it.isFile && it.canonicalFile.parentFile == art.canonicalFile &&
+                it.length() in 1L..8_000_000L } == true) {
+            "Private demo pack must contain only the expected rendered WebP derivative frames and art notice"
+        }
+    }
+}
+
+// Personal device test only: distinct package, no production update feed or shared OAuth scheme.
+val personalPreviewEnabled = providers.gradleProperty("personalPreview").orNull == "true"
+if (personalPreviewEnabled) require(privatePetSource != null) {
+    "personalPreview requires the local derivative-only privatePetAssetsDir"
+}
+
 android {
     namespace = "com.hebeu.jw"
     compileSdk = 36
 
     defaultConfig {
+        buildConfigField("boolean", "PRIVATE_PET_ART", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         applicationId = "com.hebeu.jw"
         minSdk = 26
         targetSdk = 36
-        val releaseCode = providers.gradleProperty("releaseVersionCode").orNull ?: "5"
-        val releaseName = providers.gradleProperty("releaseVersionName").orNull ?: "1.2.1-open"
+        val releaseCode = providers.gradleProperty("releaseVersionCode").orNull ?: "13"
+        val releaseName = providers.gradleProperty("releaseVersionName").orNull ?: "1.2.9-open-source"
         versionCode = releaseCode.toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
             ?: error("releaseVersionCode must be a positive Android versionCode.")
         require(releaseName.length <= 64 && releaseName.matches(Regex("[0-9A-Za-z][0-9A-Za-z._+-]*"))) {
@@ -73,7 +100,23 @@ android {
             buildConfigField("String", "SERVICE_BASE_URL", "\"\"")
             buildConfigField("String", "UPDATE_MANIFEST_URLS", "\"\"")
             buildConfigField("String", "LEGACY_UPDATE_BASE_URL", "\"\"")
+            buildConfigField("boolean", "PRIVATE_PET_ART", (privatePetSource != null).toString())
             matchingFallbacks += "debug"
+        }
+        if (personalPreviewEnabled) {
+            create("personalPreview") {
+                initWith(getByName("debug"))
+                applicationIdSuffix = ".preview"
+                versionNameSuffix = "-personal"
+                isDebuggable = false
+                signingConfig = signingConfigs.getByName("debug")
+                buildConfigField("boolean", "PRIVATE_PET_ART", "true")
+                buildConfigField("String", "PARCEL_GATEWAYS", "\"[]\"")
+                buildConfigField("String", "SERVICE_BASE_URL", "\"\"")
+                buildConfigField("String", "UPDATE_MANIFEST_URLS", "\"\"")
+                buildConfigField("String", "LEGACY_UPDATE_BASE_URL", "\"\"")
+                matchingFallbacks += "release"
+            }
         }
         release {
             isMinifyEnabled = false
@@ -87,6 +130,16 @@ android {
             assets.srcDir("src/live/assets")
             manifest.srcFile("src/live/AndroidManifest.xml")
         }
+    }
+
+    privatePetSource?.let { sourceSets.getByName("demo").assets.srcDir(it) }
+
+    if (personalPreviewEnabled) {
+        sourceSets.getByName("personalPreview") {
+            java.srcDirs("src/live/java", "src/release/java")
+            assets.srcDirs("src/live/assets", requireNotNull(privatePetSource))
+        }
+        sourceSets.getByName("testPersonalPreview").java.srcDir("src/testDebug/java")
     }
 
     compileOptions {
@@ -113,7 +166,7 @@ kotlin {
 }
 
 dependencies {
-    listOf("debug", "release").forEach {
+    (listOf("debug", "release") + if (personalPreviewEnabled) listOf("personalPreview") else emptyList()).forEach {
         add("${it}Implementation", "androidx.fragment:fragment:1.8.4")
         add("${it}Implementation", "cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     }
@@ -130,6 +183,7 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("org.jetbrains.kotlinx:kotlinx-collections-immutable:0.5.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.zxing:core:3.5.3") // offline availability QR; Apache-2.0
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 

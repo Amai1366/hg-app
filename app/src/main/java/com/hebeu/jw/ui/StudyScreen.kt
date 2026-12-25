@@ -68,6 +68,7 @@ fun StudyScreen(
     val exams by vm.exams.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val notices by vm.notices.collectAsStateWithLifecycle()
+    val changes by vm.changes.collectAsStateWithLifecycle()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val tick = rememberJwTick()
     var lastDone by remember { mutableStateOf<TodoItem?>(null) }
@@ -181,6 +182,16 @@ fun StudyScreen(
                     }
                     CampusListRow(title = "查看全部待办", value = "${todos.size} 项", chevron = true, onClick = { onOpenRoute("todos") })
                 }
+            }
+        }
+
+        item(key = "changes") {
+            CampusListSection {
+                CampusListRow(title = "学习复盘", subtitle = "今天和本周的完成情况、接下来的截止项",
+                    chevron = true, onClick = { onOpenRoute("study_review") })
+                CampusListRow(title = "教务变化", subtitle = "查看成功同步前后的差异",
+                    value = changes.unreadCount.takeIf { it > 0 }?.let { "$it 条未读" },
+                    chevron = true, onClick = { onOpenRoute("changes") })
             }
         }
 

@@ -58,6 +58,7 @@ class AppContainer(context: Context) {
             parcels.onHostUserChanged()
             cardStorage.clear()
             cache.clear()
+            com.hebeu.jw.changes.ChangeStore.purge(appContext)
             withContext(Dispatchers.Main) { reminders.clearAccount() }
             clearWebSession()
         },
@@ -74,7 +75,7 @@ class AppContainer(context: Context) {
             prefs.getString("username", null)?.let(cache::dropLegacyProfile)
         }
     }
-    val repository = JwRepository(cache, auth)
+    val repository = JwRepository(cache, auth) { term -> com.hebeu.jw.changes.variantDemoSchedule(appContext, term) }
 
     private suspend fun clearWebSession() = withContext(Dispatchers.Main) {
         WebStorage.getInstance().deleteAllData()

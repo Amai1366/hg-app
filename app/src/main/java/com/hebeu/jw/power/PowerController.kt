@@ -38,11 +38,12 @@ data class PowerUiState(
 ) {
     val hasBinding: Boolean get() = data.binding != null
 
-    /** 能列出房间并自动获取余额时为自动模式（live：空调有电了；demo：模拟数据）。 */
+    /** 能列出房间并自动获取余额时为自动模式（当前仅 Demo 内置模拟目录）。 */
     val autoMode: Boolean get() = capabilities.canBrowseRooms && capabilities.canAutoRefresh
 
     val modeLabel: String get() = when {
-        !autoMode || data.binding?.source == MeterBinding.SOURCE_MANUAL -> "仅手动"
+        data.binding?.source == PowerResultImport.SOURCE -> "小程序结果"
+        !autoMode || data.binding?.source == MeterBinding.SOURCE_MANUAL -> "本机记录"
         demo -> "演示数据"
         else -> "自动获取"
     }
@@ -52,9 +53,10 @@ data class PowerUiState(
     val balanceText: String get() = estimate.remainingMilli?.let { "$balanceLabel ${formatMilli(it)} ${estimate.unit}" } ?: balanceLabel
 
     val statusText: String get() = when {
-        !hasBinding -> if (autoMode) "设置宿舍后自动获取空调余额" else "设置宿舍后手动记录读数与充值"
-        !autoMode -> if (estimate.latest == null) "请手动记录读数" else "手动记录"
-        data.binding?.source == MeterBinding.SOURCE_MANUAL -> if (estimate.latest == null) "请手动记录读数" else "手动记录"
+        !hasBinding -> if (autoMode) "设置宿舍后自动获取空调余额" else "从「空调有电了」导入宿舍与余额"
+        data.binding?.source == PowerResultImport.SOURCE -> "小程序结果 · 非实时"
+        !autoMode -> if (estimate.latest == null) "请导入小程序查询结果" else "本机历史记录"
+        data.binding?.source == MeterBinding.SOURCE_MANUAL -> if (estimate.latest == null) "请选择宿舍或导入查询结果" else "本机历史记录"
         syncing -> if (estimate.latest == null) "正在获取余额" else "正在刷新余额"
         syncError != null -> if (estimate.latest == null) "暂时无法获取余额，请重试" else "查询失败，显示上次余额"
         estimate.latest == null -> "暂未获取余额"
@@ -64,6 +66,7 @@ data class PowerUiState(
     fun summary(now: Long, includeEstimate: Boolean = true): String {
         val reading = estimate.latest ?: return statusText
         val time = when {
+            reading.source == PowerResultImport.SOURCE -> "导入于 ${powerTime(reading.fetchedAt, now)}"
             reading.source != PowerAutoMerge.SOURCE_AUTO -> "记录于 ${powerTime(reading.observedAt, now)}"
             reading.sampledAt != null -> "采集于 ${powerTime(reading.sampledAt, now)} · 查询于 ${powerTime(reading.fetchedAt, now)}"
             else -> "查询于 ${powerTime(reading.fetchedAt, now)} · 非实时"
@@ -90,15 +93,15 @@ data class PowerUiState(
     fun brief(now: Long): String {
         if (!hasBinding) return statusText
         val reading = estimate.latest ?: return statusText
-        return "${powerTime(reading.fetchedAt, now)} 已核对 · $estimateTail"
+        return "${powerTime(reading.fetchedAt, now)} ${if (reading.source == PowerResultImport.SOURCE) "已导入" else "已核对"} · $estimateTail"
     }
 }
 
 /**
  * 宿舍用电状态管理。
- * - 自动模式：选择社区 / 楼号 / 楼层 / 房间后，从「空调有电了」只读接口获取余额与充值记录，
+ * - 自动模式：选择社区 / 楼号 / 楼层 / 房间后，由数据源取得余额与充值记录（当前仅 Demo），
  *   进入页面、回到前台、下拉刷新、绑定与后台定时任务都会自动同步；
- * - 手动模式：数据源未接入时的兜底，手动记录读数与充值。
+ * - 公开联网版：导入本人小程序结果；既有的手动记录不丢失。
  * 不启动微信、不读取微信凭据、不调用任何绑定或支付接口。
  */
 class PowerController(
@@ -355,6 +358,9 @@ class PowerController(
         }
     }
 
+    /** 清掉上一次目录加载的错误提示（用户重新选择层级时调用）。 */
+    fun clearDirectoryError() = _state.update { it.copy(directory = it.directory.copy(error = null)) }
+
     /** 绑定所选房间并立即自动获取余额。 */
     fun bindRoom(community: PowerCommunity, building: PowerBuilding, floor: PowerFloor, room: PowerRoom) {
         val acc = account ?: return
@@ -508,6 +514,19 @@ class PowerController(
         val next = data.copy(reminderEnabled = enabled, lowDaysThreshold = threshold, alertToken = data.alertToken.takeIf { enabled })
         store.save(acc, next)
         publish(next)
+        return true
+    }
+
+    /** Result picker belongs to the account that opened it, even when OCR returns after a sign-out. */
+    fun importResult(expectedAccount: String?, result: PowerResult): Boolean {
+        val acc = account?.takeIf { it == expectedAccount } ?: return false
+        val next = PowerResultImport.apply(store.load(acc), acc, result, clock()) ?: return false
+        generation++
+        cancelAlert()
+        store.setSyncAccount(null)
+        onSyncChanged(false)
+        store.save(acc, next)
+        publish(next, "已导入本人选择的查询结果", syncing = false, syncError = null)
         return true
     }
 

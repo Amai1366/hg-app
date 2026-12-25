@@ -94,6 +94,7 @@ data class PowerData(
     val lastAlertDay: Long? = null,
     val alertToken: String? = null,
     val ledgerUnavailable: Boolean = false,
+    val priorMeters: Map<String, PowerMeterHistory> = emptyMap(),
 )
 
 enum class PowerCapability { NOT_OPEN, MANUAL_ONLY, AUTHORIZED }
@@ -122,8 +123,8 @@ sealed interface PowerFetch {
 
 /**
  * 电量数据源契约。
- * 公开联网版仅使用本地手动记录。
- * demo 版由 DemoPowerProvider 返回虚构数据；未接入时回退到手动模式。
+ * 公开联网版不枚举宿舍：用户主动导入小程序查询结果，不通过此契约发起匿名查询。
+ * demo 版由 DemoPowerProvider 返回虚构数据；旧版手工记录仍然可读。
  */
 interface PowerProvider {
     val id: String

@@ -3,7 +3,14 @@ package com.hebeu.jw.ui.kit
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -20,6 +27,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -30,6 +42,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import com.hebeu.jw.ui.components.campusGlassCapsule
+import com.hebeu.jw.ui.components.glassTabShiftPx
 
 class CampusNavigator internal constructor(initial: List<String>) {
     internal var stack by mutableStateOf(initial)
@@ -102,30 +117,100 @@ object CampusTabScaffoldDefaults {
     content: @Composable (Int) -> Unit,
 ) {
     val cs = CampusTheme.colorScheme
-    val translucent = LocalCampusTranslucent.current
+    val glass = LocalCampusTranslucent.current
+    val reduced = campusReduceMotion() || !glass
+    val indicator = animateFloatAsState(
+        targetValue = state.selectedIndex.toFloat(),
+        animationSpec = if (reduced) snap() else spring(
+            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = Spring.DampingRatioNoBouncy,
+        ),
+        label = "glass-tab-indicator",
+    )
     Box(Modifier.fillMaxSize()) {
         content(state.selectedIndex)
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-                .widthIn(max = 500.dp).fillMaxWidth(),
-            shape = CampusCorners.extraLarge,
-            color = cs.surface.copy(alpha = if (translucent) .96f else 1f),
-            shadowElevation = if (translucent) 4.dp else 0.dp,
+        BoxWithConstraints(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+                .widthIn(max = 500.dp).fillMaxWidth()
+                .campusGlassCapsule(corner = 26.dp, lightPosition = {
+                    indicator.value / items.lastIndex.coerceAtLeast(1)
+                })
+                .heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).selectableGroup().padding(horizontal = 4.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically) {
+            val tabWidth = maxWidth / items.size.coerceAtLeast(1)
+            Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 items.forEachIndexed { index, tab ->
                     val active = index == state.selectedIndex
                     val tint = if (active) cs.primary else cs.onSurfaceVariant
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val iconScale = animateFloatAsState(
+                        targetValue = if (!reduced && pressed) .86f else 1f,
+                        animationSpec = if (reduced) snap() else spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                        label = "glass-tab-press",
+                    )
                     Column(
-                        modifier = Modifier.weight(1f).clip(CampusCorners.medium)
-                            .selectable(active, role = Role.Tab, onClick = { onSelect(index) })
+                        // The first column anchors the sliding indicator behind all the
+                        // tab glyphs. Don't clip its draw to just the first slot.
+                        modifier = Modifier.weight(1f)
+                            .then(if (index == 0) Modifier else Modifier.clip(CampusCorners.medium))
+                            .selectable(
+                                selected = active,
+                                interactionSource = interaction,
+                                indication = LocalIndication.current,
+                                role = Role.Tab,
+                                onClick = { onSelect(index) },
+                            )
                             .padding(vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(Modifier.size(width = 48.dp, height = 30.dp).clip(CampusCorners.full)
-                            .background(if (active) cs.primaryContainer else Color.Transparent), contentAlignment = Alignment.Center) {
-                            (if (active) tab.selectedIcon ?: tab.icon else tab.icon)(tint)
+                        Box(
+                            Modifier.size(width = 48.dp, height = 30.dp)
+                                .then(
+                                    if (index != 0) Modifier else Modifier.drawWithCache {
+                                        // Slots stay equal widths at every phone size. Anchor the
+                                        // capsule to the measured icon box (not a hard-coded y).
+                                        val slot = tabWidth.toPx()
+                                        val rtl = layoutDirection == LayoutDirection.Rtl
+                                        val corner = CornerRadius(size.height / 2f)
+                                        val glow = Brush.verticalGradient(
+                                            listOf(cs.primaryContainer, cs.primaryContainer, cs.primary.copy(alpha = .14f)),
+                                            endY = size.height.coerceAtLeast(1f),
+                                        )
+                                        val rim = Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = if (cs.isDark) .32f else .96f),
+                                                cs.outline.copy(alpha = .38f),
+                                                cs.outlineVariant.copy(alpha = .62f),
+                                            ),
+                                            endY = size.height.coerceAtLeast(1f),
+                                        )
+                                        val stroke = Stroke(1.dp.toPx())
+                                        onDrawBehind {
+                                            val x = glassTabShiftPx(indicator.value, items.size, slot, rtl)
+                                            val start = Offset(x, 0f)
+                                            if (glass) {
+                                                drawRoundRect(glow, topLeft = start, size = size, cornerRadius = corner)
+                                                drawRoundRect(rim, topLeft = start, size = size, cornerRadius = corner, style = stroke)
+                                            } else {
+                                                drawRoundRect(cs.primaryContainer, topLeft = start, size = size, cornerRadius = corner)
+                                            }
+                                        }
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.graphicsLayer {
+                                scaleX = iconScale.value
+                                scaleY = iconScale.value
+                            }) {
+                                (if (active) tab.selectedIcon ?: tab.icon else tab.icon)(tint)
+                            }
                         }
                         Text(tab.label, color = tint, style = CampusType.footnote,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)

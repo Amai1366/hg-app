@@ -46,10 +46,14 @@ fun HomeLayoutScreen(vm: MainViewModel, onBack: () -> Unit) {
     var pickingSlot by remember { mutableStateOf<Int?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     val cs = CampusTheme.colorScheme
-    val dirty = working != saved
+    val savedSpeech = remember(vm) { vm.prefs.getBoolean(PET_SPEECH_KEY, true) }
+    var speech by remember { mutableStateOf(savedSpeech) }
+    val dirty = working != saved || speech != savedSpeech
 
     fun save() {
-        vm.saveLayout(working)
+        if (!vm.allowLocalWrite()) return
+        if (working != saved) vm.saveLayout(working)
+        if (speech != savedSpeech) vm.prefs.edit().putBoolean(PET_SPEECH_KEY, speech).apply()
         onBack()
     }
 
@@ -59,6 +63,10 @@ fun HomeLayoutScreen(vm: MainViewModel, onBack: () -> Unit) {
         navigationIcon = { CampusBackButton(onClick = onBack) },
         actions = { JwTextAction("保存", onClick = ::save, enabled = dirty) },
     ) {
+        CampusListSection(header = "今日偏好", footer = "优先显示临近的考试和待办。关闭智能排序后始终按下方顺序展示。") {
+            CampusListRow("智能排序", trailing = { androidx.compose.material3.Switch(working.smartOrder, { working = working.copy(smartOrder = it) }) })
+            CampusListRow("收起空快递和未绑定宿舍", trailing = { androidx.compose.material3.Switch(working.collapseEmpty, { working = working.copy(collapseEmpty = it) }) })
+        }
         CampusListSection(
             header = "首页预览",
             footer = "用 ↑ ↓ 调整卡片位置，点隐藏可收起卡片。点击快捷槽可更换入口，最后点击保存布局。",
@@ -76,6 +84,11 @@ fun HomeLayoutScreen(vm: MainViewModel, onBack: () -> Unit) {
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             )
+        }
+
+        CampusListSection(header = "校园搭子") {
+            CampusListRow(title = "猫咪气泡", subtitle = "关闭后仍可在学习页查看变化和待办，也可双击猫咪打开助手。",
+                value = if (speech) "开启" else "关闭", onClick = { speech = !speech })
         }
 
         CampusListSection(header = "模块顺序与显示") {

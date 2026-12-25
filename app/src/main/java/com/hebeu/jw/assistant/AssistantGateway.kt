@@ -25,24 +25,60 @@ internal class ModelConfig(val endpoint: String, val model: String, val key: Str
     }
 }
 
-internal class ModelStore(private val secure: SecureStore) {
+/** Configuration and its last check are written together to the existing encrypted account slot. */
+@Serializable
+internal class StoredModel(val config: ModelConfig, val check: ModelCheck? = null) {
+    companion object {
+        fun decode(raw: String): StoredModel? = runCatching {
+            Json.decodeFromString<StoredModel>(raw).takeIf { it.config.valid() }
+        }.getOrElse {
+            // Old versions saved a bare config. Only those records receive the legacy alias migration.
+            runCatching {
+                val old = Json.decodeFromString<ModelConfig>(raw).takeIf(ModelConfig::valid) ?: return null
+                StoredModel(if (old.isOfficialDeepSeek &&
+                    old.model in listOf("deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash"))
+                    ModelConfig(old.endpoint, "deepseek-flash", old.key) else old)
+            }.getOrNull()
+        }
+    }
+}
+
+internal class ModelStore(
+    private val get: (String) -> String?, private val put: (String, String) -> Boolean, private val remove: (String) -> Unit,
+) {
+    constructor(secure: SecureStore) : this(secure::get, secure::put, secure::remove)
     private fun slot(account: String) = "assistant_" + java.security.MessageDigest.getInstance("SHA-256")
         .digest(account.toByteArray()).joinToString("") { "%02x".format(it) }
-    fun load(account: String): ModelConfig? = secure.get(slot(account))?.let {
-        runCatching {
-            val saved = Json.decodeFromString<ModelConfig>(it).takeIf(ModelConfig::valid) ?: return@runCatching null
-            if (saved.isOfficialDeepSeek && saved.model in listOf("deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash")) {
-                ModelConfig(saved.endpoint, "deepseek-flash", saved.key)
-            } else saved
-        }.getOrNull()
+    private val deskJson = Json { ignoreUnknownKeys = true }
+    @Synchronized fun desk(owner: String): StudyDesk {
+        val raw = get("desk_" + slot(owner)) ?: return StudyDesk()
+        return deskJson.decodeFromString<StudyDesk>(raw)
     }
-    fun save(account: String, config: ModelConfig?): Boolean {
+
+    @Synchronized fun saveDesk(owner: String, desk: StudyDesk): Boolean =
+        put("desk_" + slot(owner), Json.encodeToString(desk))
+
+    /** Archive confirmation also verifies the persisted value through the same read path used on restart. */
+    @Synchronized fun commitDeskRestore(owner: String, next: StudyDesk): Boolean {
+        val key = "desk_" + slot(owner)
+        if (!put(key, Json.encodeToString(next))) return false
+        val raw = get(key) ?: return false
+        return deskJson.decodeFromString<StudyDesk>(raw) == next
+    }
+
+    @Synchronized fun load(account: String): StoredModel? = get(slot(account))?.let { StoredModel.decode(it) }
+    @Synchronized fun save(account: String, config: ModelConfig?): Boolean {
         val name = slot(account)
         if (config == null) {
-            secure.remove(name)
-            return secure.get(name) == null
+            remove(name)
+            return get(name) == null
         }
-        return config.valid() && secure.put(name, Json.encodeToString(config))
+        return config.valid() && put(name, Json.encodeToString(StoredModel(config)))
+    }
+    @Synchronized fun recordCheck(account: String, tested: ModelConfig, check: ModelCheck): Boolean {
+        val saved = load(account)?.config ?: return false
+        if (tested.endpoint != saved.endpoint || tested.model != saved.model || tested.key != saved.key) return false
+        return put(slot(account), Json.encodeToString(StoredModel(saved, check)))
     }
 }
 
@@ -117,9 +153,9 @@ internal class AssistantGateway(builder: OkHttpClient.Builder = OkHttpClient.Bui
                                 401, 403 -> "模型鉴权失败，请检查密钥。"
                                 429 -> "模型限流或额度不足。"
                                 else -> "模型请求失败（${it.code}）。"
-                            }, toolsUnsupported = request.tools != null && it.code in listOf(400, 422))
+                            }, toolsUnsupported = request.tools != null && it.code in listOf(400, 422), httpStatus = it.code)
                             val source = requireNotNull(it.body).source()
-                            if (source.request(131_073)) throw IOException("Oversize")
+                            if (source.request(131_073)) throw ModelFailure("模型回复超出大小限制。", invalidReply = true)
                             decode(source.readUtf8())
                         }
                         if (continuation.isActive) continuation.resume(answer)
@@ -164,4 +200,5 @@ internal class AssistantGateway(builder: OkHttpClient.Builder = OkHttpClient.Bui
     }
 }
 
-internal class ModelFailure(val hint: String, val toolsUnsupported: Boolean = false) : IOException()
+internal class ModelFailure(val hint: String, val toolsUnsupported: Boolean = false, val httpStatus: Int? = null,
+    val invalidReply: Boolean = false) : IOException()

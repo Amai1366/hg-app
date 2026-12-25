@@ -49,9 +49,15 @@ object RefreshInterval {
 }
 
 /** 保留各页面原有的查询入口。共享调度和写入逻辑由 ResourceQueries 维护。 */
-class JwRepository(cache: CacheStore, private val auth: AuthManager) {
+class JwRepository(cache: CacheStore, private val auth: AuthManager,
+                   private val demoSchedule: (Term) -> ScheduleData = DemoData::schedule) {
     private val queries = ResourceQueries(cache, auth)
     private fun isDemo() = (auth.state.value as? AuthState.LoggedIn)?.demo == true
+
+    internal suspend fun previewGrades() = queries.preview("grades",checkedList(::parseGrades))
+    internal suspend fun previewTerm() = queries.preview("terms",::readTermSnapshot)
+    internal suspend fun previewSchedule(term: Term) = queries.preview("schedule:" + term.key) { checkedSchedule(it,term) }
+    internal suspend fun previewExams(term: Term) = queries.preview("exams:" + term.key,checkedList(::parseExams))
 
     suspend fun getTerms(force: Boolean = false): LoadResult<TermInfo> {
         if (isDemo()) return LoadResult.Ok(DemoData.termInfo)
@@ -80,7 +86,7 @@ class JwRepository(cache: CacheStore, private val auth: AuthManager) {
     }
 
     suspend fun getSchedule(term: Term, force: Boolean = false): LoadResult<ScheduleData> {
-        if (isDemo()) return LoadResult.Ok(DemoData.schedule(term))
+        if (isDemo()) return LoadResult.Ok(demoSchedule(term), updatedAt=System.currentTimeMillis(), source="demo:schedule")
         return queries.query("schedule:" + term.key, force, RefreshInterval.COURSE, { checkedSchedule(it, term) }) { client ->
             val form = listOf("xnm" to term.xnm, "xqm" to term.xqm, "kzlx" to "ck")
             firstSupported(SCHEDULE_PATHS) { path ->
@@ -192,7 +198,19 @@ class JwRepository(cache: CacheStore, private val auth: AuthManager) {
     }
 
     suspend fun getFreeRooms(query: RoomQuery, force: Boolean = false): LoadResult<List<FreeRoom>> {
-        if (isDemo()) return LoadResult.Ok(DemoData.freeRooms(query))
+        val periods = query.periods.distinct().sorted()
+        if (periods.isEmpty() || periods.any { it !in 1..12 }) return LoadResult.Err("请选择有效节次")
+        val pages = mutableListOf<LoadResult<List<FreeRoom>>>()
+        for (p in periods) {
+            val one = getFreeRoomsForOnePeriod(query.copy(periods = listOf(p)), force)
+            if (one is LoadResult.Err) return one.copy(message = "第${p}节未能核对：${one.message}")
+            pages += one
+        }
+        return verifiedPeriodIntersection(periods, pages, query.campusId)
+    }
+
+    private suspend fun getFreeRoomsForOnePeriod(query: RoomQuery, force: Boolean): LoadResult<List<FreeRoom>> {
+        if (isDemo()) return LoadResult.Ok(DemoData.freeRooms(query), updatedAt = System.currentTimeMillis())
         val key = listOf(query.term.key, query.week, query.weekday, query.periodMask,
             query.campusId, query.buildingId, query.roomTypeId).joinToString(":") { value ->
             val text = value.toString()
@@ -215,10 +233,9 @@ class JwRepository(cache: CacheStore, private val auth: AuthManager) {
 
     suspend fun getAcademicProgress(force: Boolean = false): LoadResult<AcademicProgress> {
         if (isDemo()) return LoadResult.Ok(DemoData.progress)
-        val path = "/xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default"
-        return queries.query("academic_progress_v2", force, RefreshInterval.PROGRESS, ::readProgressSnapshot) {
-            val html = it.get(path).requireBusinessPage().body
-            ResourceQueries.Response(progressSnapshot(parseAcademicProgress(html)), path)
+        // v2 may contain categories and course names decoded with the wrong charset.
+        return queries.query("academic_progress_v3", force, RefreshInterval.PROGRESS, ::readProgressSnapshot) {
+            ResourceQueries.Response(progressSnapshot(parseAcademicProgress(it.academicProgressHtml())), JwClient.PROGRESS_PATH)
         }
     }
 

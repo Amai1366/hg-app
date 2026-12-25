@@ -35,8 +35,7 @@ import com.hebeu.jw.ui.kit.CampusListSection
 import com.hebeu.jw.ui.kit.CampusBackButton
 import com.hebeu.jw.ui.kit.CampusCompactTitleScaffold
 import com.hebeu.jw.ui.kit.CampusTheme
-
-private const val PROGRESS_WEB_PATH = "/xsxy/xsxyqk_cxXsxyqkIndex.html?gnmkdm=N105515&layout=default"
+import com.hebeu.jw.data.remote.JwClient
 
 /** 学业情况：原生展示 GPA、课程通过统计与学分要求（解析自教务 N105515 页面）。 */
 @Composable
@@ -136,7 +135,7 @@ fun ProgressScreen(vm: MainViewModel, onBack: () -> Unit, onOpenWeb: (String, St
                 title = "网页版学业情况",
                 subtitle = "在教务平台原页面查看",
                 chevron = true,
-                onClick = { onOpenWeb(PROGRESS_WEB_PATH, "学业情况") },
+                onClick = { onOpenWeb(JwClient.PROGRESS_PATH, "学业情况") },
             )
         }
         JwBottomSpacer()

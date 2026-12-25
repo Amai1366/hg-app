@@ -35,6 +35,18 @@ internal class ResourceQueries(private val cache: CacheStore, private val auth: 
     private val verifiedInProcess = LinkedHashSet<Request>()
     private val running = mutableMapOf<Request, Deferred<LoadResult<CacheStore.Entry>>>()
 
+    // A provisional read must never mark a resource verified or start a network request.
+    suspend fun <T : Any> preview(resource: String, parse: (String) -> T): LoadResult.Ok<T>? = withContext(Dispatchers.IO) {
+        val lease = auth.lease() ?: return@withContext null
+        val generation = cache.generation()
+        val key = "${lease.username.length}:${lease.username}:$resource"
+        val entry = cache.read(key,generation) ?: return@withContext null
+        val parsed = try { parse(entry.raw) } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { return@withContext null }
+        if (!auth.isCurrent(lease) || generation != cache.generation()) return@withContext null
+        LoadResult.Ok(parsed,fromCache = true,updatedAt = entry.ts,warning = "本机副本 · 正在联网核对",source = entry.source)
+    }
+
     suspend fun <T : Any> query(
         resource: String,
         force: Boolean,

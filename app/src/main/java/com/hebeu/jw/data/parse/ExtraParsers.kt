@@ -146,7 +146,7 @@ private fun parseProgressGpa(html: String): Double? {
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
     ).find(html)
     if (anchor != null) {
-        Regex("""(?<![\d.])\d+(?:\.\d+)?(?![\d.])""").find(anchor.groupValues[1])?.value?.toDoubleOrNull()
+        Regex("""^\s*[:：]?\s*(\d+(?:\.\d+)?)(?![\d.])""").find(HtmlUtil.clean(anchor.groupValues[1]))?.groupValues?.get(1)?.toDoubleOrNull()
             ?.takeIf { it in 0.0..5.0 }?.let { return it }
     }
     val plain = HtmlUtil.clean(html)
@@ -191,11 +191,10 @@ private fun parseProgressCategories(html: String): List<ProgressCategory> {
         val tag = m.value
         val required = HtmlUtil.attr(tag, "yqzdxf")?.toDoubleOrNull() ?: continue
         val earned = HtmlUtil.attr(tag, "yxxf")?.toDoubleOrNull()
-        val close = html.indexOf("</p>", m.range.last + 1).let { if (it < 0) m.range.last + 1 else it }
-        var inner = if (close > m.range.last + 1) html.substring(m.range.last + 1, close) else ""
-        inner = Regex("""<(span|i|font)\b[^>]*>.*?</\1>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-            .replace(inner, " ")
-        val title = HtmlUtil.clean(inner)
+        val close = html.indexOf("</p>", m.range.last + 1, ignoreCase = true).let { if (it < 0) m.range.last + 1 else it }
+        val inner = html.substring(m.range.last + 1, close)
+        // A span may wrap the name, not just the trailing credit badge.
+        val title = progressText(inner)
             .replace(Regex("""要求学分\s*[:：].*$"""), "")
             .trim()
         if (title.isEmpty()) continue
@@ -225,6 +224,16 @@ private fun parseProgressCategories(html: String): List<ProgressCategory> {
     return out
 }
 
+private val progressFormatting = Regex("""</?(?:span|font|strong|em|i|b|small)\b[^>]*>""", RegexOption.IGNORE_CASE)
+
+private fun progressText(raw: String): String {
+    val text = HtmlUtil.clean(raw)
+    // Some templates escape a formatting fragment once more before placing it in a cell.
+    // Only strip known presentation tags, preserving literal comparisons such as x < y.
+    val unescaped = if ('&' in text) HtmlUtil.decodeEntities(text) else text
+    return progressFormatting.replace(unescaped, "").trim()
+}
+
 private fun parseProgressCourses(segment: String): List<ProgressCourse> {
     if (!segment.contains("more_con")) return emptyList()
     val table = Regex(
@@ -234,7 +243,7 @@ private fun parseProgressCourses(segment: String): List<ProgressCourse> {
     val out = ArrayList<ProgressCourse>()
     for (rm in Regex("""<tr\b[^>]*>(.*?)</tr>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).findAll(table)) {
         val cells = Regex("""<t[dh]\b[^>]*>(.*?)</t[dh]>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-            .findAll(rm.groupValues[1]).map { HtmlUtil.clean(it.groupValues[1]) }.toList()
+            .findAll(rm.groupValues[1]).map { progressText(it.groupValues[1]) }.toList()
         if (cells.size < 13) continue
         val title = cells[5]
         if (title.isEmpty() || title == "课程名称") continue

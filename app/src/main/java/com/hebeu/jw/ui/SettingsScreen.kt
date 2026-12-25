@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -79,6 +80,7 @@ fun SettingsScreen(
     onOpenEntry: (ServiceEntry) -> Unit,
     onBack: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenChanges: () -> Unit,
     glassOn: Boolean = true,
     onGlassChange: (Boolean) -> Unit = {},
     themeMode: String = "system",
@@ -90,7 +92,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val cs = CampusTheme.colorScheme
     val widgetScope = rememberCoroutineScope()
-    var widgetCount by remember { mutableIntStateOf(-1) }
+    var widgetHost by remember { mutableStateOf<TimetableWidgetProvider.Companion.HostStatus?>(null) }
+    val widgetCount = widgetHost?.count ?: -1
+    val widgetAppName = stringResource(com.hebeu.jw.R.string.app_name)
+    val widgetLabel = stringResource(com.hebeu.jw.R.string.widget_timetable_label)
     var widgetCheck by remember { mutableIntStateOf(0) }
     var pinBusy by remember { mutableStateOf(false) }
     var widgetRequest by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -98,11 +103,13 @@ fun SettingsScreen(
     val hostChange by TimetableWidgetProvider.hostChanges.collectAsStateWithLifecycle()
     LaunchedEffect(group, hostChange, widgetCheck) {
         if (group != null && group != SettingsGroup.WIDGET) return@LaunchedEffect
-        widgetCount = TimetableWidgetProvider.installedCount(context)
-        if (widgetRequest?.let { widgetCount > it } == true) {
+        val updatedHost = TimetableWidgetProvider.hostStatus(context)
+        widgetHost = updatedHost
+        val currentCount = updatedHost.count ?: -1
+        if (widgetRequest?.let { currentCount > it } == true) {
             widgetRequest = null
             widgetStatus = "已添加到桌面"
-        } else if (widgetCount == 0 && widgetStatus == "已添加到桌面") widgetStatus = null
+        } else if (currentCount == 0 && widgetStatus == "已添加到桌面") widgetStatus = null
     }
     var widgetSyncStatus by remember { mutableStateOf<String?>(null) }
     var widgetSyncing by remember { mutableStateOf(false) }
@@ -241,12 +248,55 @@ fun SettingsScreen(
                 )
             }
             CampusListRow(
-                title = "半透明材质",
-                subtitle = "为首页主卡与浮层添加柔光和半透明背景",
+                title = "液态玻璃动效",
+                subtitle = "首页折光、导航浮层与按压反馈；关闭后使用实色材质",
                 trailing = { Switch(checked = glassOn, onCheckedChange = onGlassChange) },
             )
         }
 
+        if (show(SettingsGroup.REMINDERS)) {
+            val todos by vm.todos.collectAsStateWithLifecycle()
+            val changes by vm.changes.collectAsStateWithLifecycle()
+            var restricted by remember { mutableStateOf(false) }
+            var taskChannel by remember { mutableStateOf(false) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                restricted = Build.VERSION.SDK_INT >= 28 && context.getSystemService(android.app.ActivityManager::class.java)?.isBackgroundRestricted == true
+                taskChannel = com.hebeu.jw.todo.CourseTaskAlarms.canNotify(context)
+                onPauseOrDispose { }
+            }
+            CampusListSection(header = "提醒检测", footer = "测试仅验证课前渠道的即时通知，不验证考试或待办的实际定时送达。省电策略、勿扰或后台限制仍可能导致延迟。") {
+                CampusListRow("系统通知", subtitle = if (hasNotifPermission) "已授权" else "未授权")
+                CampusListRow("通知渠道", subtitle = "课前 " + (if (notificationsAvailable) "可用" else "关闭") +
+                    " · 待办 " + (if (taskChannel) "可用" else "关闭"))
+                CampusListRow("课前定时与后台", subtitle = (if (canExact) "已授权精确定时（仅课前）" else "课前提醒可能延迟") +
+                    if (restricted) " · 系统限制后台" else " · 未检测到系统后台限制")
+                CampusListRow("考试与待办定时", subtitle = "使用系统非精确闹钟，不能保证准点；应以学校考试安排为准。")
+                CampusListButton("发送测试通知（课前渠道）", onClick = {
+                    Toast.makeText(context, if (vm.testNotification()) "已发送，请检查通知栏" else "请检查通知权限及课前渠道", Toast.LENGTH_LONG).show()
+                })
+                CampusListButton("管理通知渠道", onClick = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName)) }
+                        .onFailure { Toast.makeText(context,"请在系统设置中管理通知",Toast.LENGTH_SHORT).show() }
+                })
+            }
+            CampusListSection(header = "我的提醒", footer = "待办和携带提醒按项目单独开启。点击考试详情可添加定时提醒。") {
+                CampusListRow("作业与携带", subtitle = "${todos.count { !it.done && it.systemReminder }} 项未完成任务已选系统通知",
+                    chevron = true, onClick = { onOpenEntry(ServiceDirectory.byId("todos")!!) })
+                CampusListRow("教室、成绩和公告变化", subtitle = "成功同步后比对 · ${changes.unreadCount} 条未读",
+                    chevron = true, onClick = onOpenChanges)
+                CampusListRow("考试安排", chevron = true, onClick = { onOpenEntry(ServiceDirectory.byId("exams")!!) })
+                val upcoming = todos.filter { !it.done && it.remindMinutes != null && it.dueAt != null && it.dueAt > System.currentTimeMillis() }
+                    .sortedBy { it.dueAt!! - it.remindMinutes!! * 60000L }
+                upcoming.take(4).forEach { item ->
+                    val time = item.dueAt!! - item.remindMinutes!! * 60000L
+                    CampusListRow(item.title, subtitle = com.hebeu.jw.todo.formatTodoDateTime(time) +
+                        (if (!item.systemReminder) " · 应用内" else if (taskChannel) " · 已选系统通知" else " · 通知受限"),
+                        onClick = { vm.openTodo(item.id); onOpenEntry(ServiceDirectory.byId("todos")!!) })
+                }
+                CampusListRow("宿舍余电", chevron = true, onClick = { onOpenEntry(ServiceDirectory.byId("power")!!) })
+            }
+        }
         if (show(SettingsGroup.REMINDERS)) CampusListSection(
             header = "上课提醒",
             footer = when {
@@ -358,17 +408,27 @@ fun SettingsScreen(
 
         if (show(SettingsGroup.WIDGET)) CampusListSection(
             header = "桌面小组件",
-            footer = "手动添加：长按桌面空白处 → 小组件（或桌面插件）→ HUE助手 → 今日课表。扩大组件即可显示当天课程列表。",
+            footer = "长按桌面空白处或双指捏合 → 小组件（部分桌面叫桌面插件或窗口小工具）→ 找到「$widgetAppName」的「$widgetLabel」并拖入桌面。若先进入推荐卡片，切换到全部或 Android 小组件。",
         ) {
+            var style by remember { mutableIntStateOf(vm.prefs.getInt("widget_style",0)) }
+            CampusSegmentedControl(items = persistentListOf("自适应","下一节","薄荷绿"), selectedIndex = style, onSelect = {
+                style = it
+                vm.prefs.edit().putInt("widget_style",it).apply()
+                TimetableWidgetProvider.updateAll(context)
+            }, modifier = Modifier.fillMaxWidth().padding(14.dp))
+            CampusListRow("调整尺寸", subtitle = "长按桌面组件拖动边缘。小卡显示下一节，拉高后显示多节。下一节样式始终精简。")
             CampusListRow(
                 title = "今日课表",
                 subtitle = when {
-                    widgetCount < 0 -> "桌面查看今日课程 · 正在查询桌面状态"
+                    widgetHost == null -> "正在查询系统桌面…"
+                    widgetHost?.registered == false -> "系统尚未列出本版本的组件，返回桌面重新打开小组件列表。"
+                    widgetCount < 0 -> "系统未返回绑定状态，可在桌面手动检查。"
+                    widgetCount == 0 && widgetHost?.supportsPin == false -> "当前桌面不支持应用内添加，请从桌面小组件列表添加。"
                     widgetCount == 0 -> "桌面查看今日课程 · 尚未添加"
                     else -> "已添加 $widgetCount 个 · 小尺寸显示下一节 / 上课中"
                 },
             )
-            CampusListButton(if (pinBusy) "正在请求桌面…" else if (widgetRequest != null) "重新请求添加" else "添加到桌面", onClick = {
+            if (widgetHost?.supportsPin != false) CampusListButton(if (pinBusy) "正在请求桌面…" else if (widgetRequest != null) "重新请求添加" else "添加到桌面", onClick = {
                 if (!pinBusy) {
                     pinBusy = true
                     widgetStatus = "正在联系系统桌面…"
@@ -393,7 +453,8 @@ fun SettingsScreen(
             })
             widgetStatus?.let { CampusListRow("添加状态", subtitle = it) }
             CampusListButton("前往桌面手动添加", onClick = {
-                if (!TimetableWidgetProvider.openHome(context)) Toast.makeText(context, "请按系统 Home 键返回桌面", Toast.LENGTH_SHORT).show()
+                val opened = TimetableWidgetProvider.openHome(context)
+                Toast.makeText(context, if (opened) "长按桌面空白处，在小组件里找「$widgetLabel」" else "请按系统 Home 键返回桌面", Toast.LENGTH_LONG).show()
             })
             CampusListRow("课表数据", subtitle = widgetSyncStatus ?: if (vm.hasCurrentWidgetSnapshot()) "已有本机课表，添加后即可显示。" else "尚未同步课表，组件会提示打开应用。")
             CampusListButton("重新同步课表", onClick = { syncWidget(true) })
@@ -428,6 +489,12 @@ fun SettingsScreen(
             }
         }
 
+        if (show(SettingsGroup.CACHE) && loggedIn != null) {
+            SyncOverview(vm)
+            androidx.compose.runtime.key(loggedIn.username, loggedIn.demo) {
+                ArchiveSection(vm, loggedIn.username, loggedIn.demo)
+            }
+        }
         if (show(SettingsGroup.CACHE)) CampusListSection(header = "查询缓存", footer = "清除查询缓存会保留待办、调课和宿舍用电记录。") {
             CampusListRow(
                 title = "本地缓存",

@@ -63,7 +63,7 @@ class ClassReminderManager(
         private const val NOTIFICATION_CONTENT_REQUEST = 1998
         private const val FIRST_REQUEST = 2000
 
-        val LEAD_OPTIONS = listOf(5, 10, 15, 30)
+        val LEAD_OPTIONS = listOf(5, 10, 15, 20, 30)
         const val DEFAULT_LEAD = 15
 
         private val json = Json { ignoreUnknownKeys = true }
@@ -106,9 +106,10 @@ class ClassReminderManager(
         updatedAt: Long,
         estimated: Boolean,
         edits: List<ScheduleEdit>,
+        studyDays: List<Long> = emptyList(),
     ) {
         val snapshot = ScheduleSnapshotStore.fromSchedule(schedule, term, currentWeek,
-            updatedAt = updatedAt, estimated = estimated, edits = edits)
+            updatedAt = updatedAt, estimated = estimated, edits = edits).copy(studyDays=studyDays)
         if (ScheduleSnapshotStore.load(prefs) == snapshot) return
         ScheduleSnapshotStore.save(prefs, snapshot)
         if (enabled) reschedule()
@@ -223,6 +224,21 @@ class ClassReminderManager(
         if (prefs.getLong(KEY_DELIVERED_DATE, Long.MIN_VALUE) == date.toEpochDay()) {
             prefs.getStringSet(KEY_DELIVERED_KEYS, emptySet()).orEmpty()
         } else emptySet()
+
+    fun testNotification(): Boolean = runCatching {
+        ensureChannel()
+        check(notificationsAvailable())
+        val manager = requireNotNull(context.getSystemService(android.app.NotificationManager::class.java))
+        val note = android.app.Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(com.hebeu.jw.R.drawable.ic_stat_class)
+            .setContentTitle("HUE · 提醒测试")
+            .setContentText("课前通知渠道正常。测试不改变你的提醒设置。")
+            .setTimeoutAfter(60000L).build()
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return false
+        manager.notify("hue-test", 10, note)
+        true
+    }.getOrDefault(false)
 
     fun notificationsAvailable(): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&

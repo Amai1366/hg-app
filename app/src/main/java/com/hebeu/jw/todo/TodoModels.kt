@@ -23,12 +23,19 @@ data class TodoItem(
     val updatedAt: Long = 0L,
     val remindMinutes: Int? = null,
     val priority: Int = 0,
+    /** Null means a fixed/manual deadline, including every legacy record. */
+    val lesson: LessonLink? = null,
+    /** Explicit opt-in per task; legacy and newly-created tasks never request notifications by default. */
+    val systemReminder: Boolean = false,
+    val studyMinutes: Int = 0,
+    val examLink: ExamLink? = null,
 ) {
     val isHomework: Boolean get() = kind == KIND_HOMEWORK
 
     companion object {
         const val KIND_HOMEWORK = "homework"
         const val KIND_TODO = "todo"
+        const val KIND_BRING = "bring"
     }
 }
 

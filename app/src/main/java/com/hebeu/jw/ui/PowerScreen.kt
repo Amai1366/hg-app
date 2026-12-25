@@ -1,6 +1,9 @@
 package com.hebeu.jw.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.widget.Toast
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -35,8 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.hebeu.jw.data.model.SCHOOL_ZONE
 import com.hebeu.jw.power.MeterBinding
+import com.hebeu.jw.power.POWER_MINI_PROGRAM_LINK
 import com.hebeu.jw.power.POWER_SOURCE_NAME
 import com.hebeu.jw.power.PowerAdjustment
 import com.hebeu.jw.power.PowerAutoMerge
@@ -45,13 +47,13 @@ import com.hebeu.jw.power.PowerCommunity
 import com.hebeu.jw.power.PowerController
 import com.hebeu.jw.power.PowerEstimate
 import com.hebeu.jw.power.PowerFloor
+import com.hebeu.jw.power.PowerResultImport
 import com.hebeu.jw.power.PowerReading
 import com.hebeu.jw.power.PowerRoom
 import com.hebeu.jw.power.PowerUiState
 import com.hebeu.jw.power.estimateShortText
 import com.hebeu.jw.power.formatDaysLeft
 import com.hebeu.jw.power.formatMilli
-import com.hebeu.jw.power.parseMilli
 import com.hebeu.jw.power.powerTime
 import com.hebeu.jw.ui.adaptive.JwBottomSpacer
 import com.hebeu.jw.ui.components.Banner
@@ -62,13 +64,9 @@ import com.hebeu.jw.ui.components.JwTextAction
 import com.hebeu.jw.ui.components.Pill
 import com.hebeu.jw.ui.components.SelectChip
 import com.hebeu.jw.ui.components.formatDateTime
-import java.time.Instant
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import com.hebeu.jw.ui.kit.CampusButton
 import androidx.compose.material3.Switch
-import com.hebeu.jw.ui.kit.CampusTextField
 import androidx.compose.material3.Text
 import com.hebeu.jw.ui.kit.CampusListCard
 import com.hebeu.jw.ui.kit.CampusListRow
@@ -79,22 +77,22 @@ import com.hebeu.jw.ui.kit.CampusTheme
 
 /**
  * 宿舍用电 · 空调。
- * 离线演示模式（虚构数据）：选社区/楼号/楼层/房间后自动获取余额与充值记录；
- * 手动模式：数据源未接入时的兜底，手动记录读数与充值。
+ * 自动模式（live：空调有电了只读接口；demo：虚构数据）：选社区/楼号/楼层/房间后自动获取余额与充值记录；
+ * 联网版也可导入使用者主动提供并确认的本人小程序查询结果。
  */
 @Composable
 fun PowerScreen(vm: MainViewModel, onBack: () -> Unit) {
     val state by vm.power.collectAsStateWithLifecycle()
     val controller = vm.powerController
+    val context = LocalContext.current
     val cs = CampusTheme.colorScheme
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var editingDorm by remember { mutableStateOf(false) }
+    var importOpen by remember(state.account) { mutableStateOf(false) }
     var pickerOpen by remember { mutableStateOf(false) }
-    var showReading by remember { mutableStateOf(false) }
-    var showRecharge by remember { mutableStateOf(false) }
     var confirmUnbind by remember { mutableStateOf(false) }
     var rechargeHelp by remember { mutableStateOf(false) }
-    val auto = state.autoMode && state.data.binding?.source != MeterBinding.SOURCE_MANUAL
+    val imported = state.data.binding?.source == PowerResultImport.SOURCE
+    val auto = state.autoMode && state.data.binding?.source != MeterBinding.SOURCE_MANUAL && !imported
     val binding = state.data.binding
     val estimate = state.estimate
     val autoBound = auto && binding?.source == MeterBinding.SOURCE_ELEPAY
@@ -125,7 +123,7 @@ fun PowerScreen(vm: MainViewModel, onBack: () -> Unit) {
                 if (state.demo) {
                     Banner("演示数据：房间、余额、预测与充值记录均为虚构样例，不访问网络。", BannerKind.DEMO)
                 } else {
-                    Banner("自动获取：读数非实时，仅供参考。", BannerKind.INFO)
+                    Banner("自动获取：数据来自「$POWER_SOURCE_NAME」小程序只读接口，读数由其系统不定时采集，非实时值，仅供参考。", BannerKind.INFO)
                 }
             }
         }
@@ -133,7 +131,14 @@ fun PowerScreen(vm: MainViewModel, onBack: () -> Unit) {
         if (auto) {
             state.syncError?.let { item { Banner("${state.statusText}。$it", BannerKind.WARNING) } }
         }
-        if (state.data.ledgerUnavailable) item { Banner("余额已取得，但充值明细未核对。保留以往记录，暂停预测，点击刷新可重试。", BannerKind.WARNING) }
+        item {
+            CampusListSection(header = "空调有电了") {
+                CampusListRow(title = "导入小程序查询结果", subtitle = "选择本次查到的房间和余额，无需手填数字", chevron = true, onClick = { importOpen = true })
+            }
+        }
+        if (state.data.ledgerUnavailable) item {
+            Banner(if (imported) "查询结果未包含完整充值记录，因此不预测剩余天数。" else "余额已取得，但充值明细未核对。保留以往记录，暂停预测，点击刷新可重试。", BannerKind.INFO)
+        }
         if (estimate.stale) {
             item { Banner(estimate.reason ?: "读数已过期，暂停余量提醒", BannerKind.WARNING) }
         }
@@ -141,25 +146,8 @@ fun PowerScreen(vm: MainViewModel, onBack: () -> Unit) {
             item { Banner("余量偏低，请及时充值。", BannerKind.WARNING) }
         }
 
-        if (binding == null) {
-            item {
-                if (auto && !editingDorm) {
-                    Column {
-                        AutoBindCard(state, onPick = { pickerOpen = true })
-                        JwTextAction("改用手动记录（度）", onClick = { editingDorm = true })
-                    }
-                } else {
-                    DormSetupCard(null, if (auto) ({ editingDorm = false }) else null) { c, b, u, r ->
-                        if (controller.saveDorm(c, b, u, r)) editingDorm = false
-                    }
-                }
-            }
-        } else if (editingDorm && !auto) {
-            item {
-                DormSetupCard(binding, onCancel = { editingDorm = false }) { c, b, u, r ->
-                    if (controller.saveDorm(c, b, u, r)) editingDorm = false
-                }
-            }
+        if (binding == null && state.autoMode) item {
+            AutoBindCard(state, onPick = { pickerOpen = true })
         }
 
         if (binding != null) {
@@ -172,24 +160,36 @@ fun PowerScreen(vm: MainViewModel, onBack: () -> Unit) {
                             nowMs = System.currentTimeMillis()
                             controller.refresh()
                         })
-                        if (autoBound && state.demo) {
-                            JwTextAction("去微信充值（演示）", onClick = { rechargeHelp = true })
-                        } else if (!auto) {
-                            JwTextAction("记录读数", onClick = { showReading = true })
-                            JwTextAction("记录充值", onClick = { showRecharge = true })
+                        if (autoBound) {
+                            JwTextAction("去微信充值", onClick = {
+                                if (state.demo) {
+                                    rechargeHelp = true
+                                } else {
+                                    val (copied, opened) = openWechatForRecharge(context)
+                                    val tip = if (!copied) {
+                                        "未能复制链接，请在微信里搜索「$POWER_SOURCE_NAME」"
+                                    } else if (opened) {
+                                        "已复制小程序链接并打开微信：粘贴到搜索框或聊天中点开「$POWER_SOURCE_NAME」充值"
+                                    } else {
+                                        "已复制小程序链接，请打开微信粘贴到搜索框或聊天中点开「$POWER_SOURCE_NAME」充值"
+                                    }
+                                    Toast.makeText(context, tip, Toast.LENGTH_LONG).show()
+                                }
+                            })
                         }
                         Spacer(Modifier.weight(1f))
                         JwTextAction("解绑", onClick = { confirmUnbind = true }, color = cs.error)
                     }
-                    CampusListRow(
+                    if (state.autoMode) CampusListRow(
                         title = if (state.autoMode && !auto) "切换到自动查询" else "更换宿舍",
                         subtitle = if (auto) "重新选择社区、楼号、楼层与房间" else "更换后旧表的读数不会进入新曲线",
                         chevron = true,
-                        onClick = { if (state.autoMode) pickerOpen = true else editingDorm = true },
+                        onClick = { pickerOpen = true },
                     )
                     if (auto) {
                         Text(
-                            "此演示不发起支付。正式版请自行从运营方官方渠道充值。",
+                            if (state.demo) "此演示不发起支付。正式版请自行从运营方官方渠道充值。"
+                            else "充值在微信「$POWER_SOURCE_NAME」内完成；本应用不保存微信账号、不发起支付。",
                             style = CampusTheme.textStyles.footnote,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -200,44 +200,30 @@ fun PowerScreen(vm: MainViewModel, onBack: () -> Unit) {
             item { ReminderSection(state, controller) }
             if (estimate.latest != null) item { ExplanationSection(state, estimate, auto) }
             item { ReadingsSection(state, nowMs, auto, controller) }
-            item { AdjustmentsSection(state, controller) }
+            if (auto || state.data.adjustments.isNotEmpty()) item { AdjustmentsSection(state, controller) }
+            if (state.data.priorMeters.isNotEmpty()) item {
+                CampusListSection(header = "以前宿舍的本机记录") {
+                    state.data.priorMeters.values.forEach { previous ->
+                        val reading = previous.readings.maxByOrNull { it.observedAt }
+                        CampusListRow(title = previous.binding.roomLabel, subtitle = reading?.let { "上次记录：${formatMilli(it.valueMilli)} ${it.unit} · 共 ${previous.readings.size} 条" } ?: "暂无读数")
+                    }
+                }
+            }
         }
         item { JwBottomSpacer() }
     }
 
+    if (importOpen) androidx.compose.runtime.key(state.account) { PowerImportDialog(state, controller, dismiss = { importOpen = false }) }
     if (pickerOpen) {
         RoomPickerDialog(state, controller, onDismiss = { pickerOpen = false })
     }
-    if (showReading) {
-        ValueEntryDialog(
-            title = "记录读数",
-            valuePlaceholder = "当前余量（${binding?.unitName ?: "度"}）",
-            confirmLabel = "保存读数",
-            showTime = true,
-            onDismiss = { showReading = false },
-            onSave = { value, at, note ->
-                if (controller.addReading(value, at, note)) showReading = false
-            },
-        )
-    }
-    if (showRecharge) {
-        ValueEntryDialog(
-            title = "记录充值",
-            valuePlaceholder = "充值数额（${binding?.unitName ?: "度"}）",
-            confirmLabel = "保存入账",
-            showTime = false,
-            onDismiss = { showRecharge = false },
-            onSave = { value, at, note ->
-                if (controller.addRecharge(value, at, note)) showRecharge = false
-            },
-        )
-    }
+
     if (confirmUnbind) {
         AlertDialog(
             onDismissRequest = { confirmUnbind = false },
             containerColor = cs.surface,
             title = { Text("解绑宿舍？", style = CampusTheme.textStyles.titleLarge, color = cs.onSurface) },
-            text = { Text("将清除本机保存的宿舍绑定、读数与入账记录，并停止后台自动同步；其他账号不受影响。", color = cs.onSurfaceVariant) },
+            text = { Text("将清除本账号在本机保存的当前和历史宿舍、全部读数与入账记录，并停止后台自动同步；其他账号不受影响。", color = cs.onSurfaceVariant) },
             confirmButton = {
                 JwTextAction("确认解绑", onClick = {
                     confirmUnbind = false
@@ -254,13 +240,22 @@ fun PowerScreen(vm: MainViewModel, onBack: () -> Unit) {
             title = { Text("去微信充值（演示）", style = CampusTheme.textStyles.titleLarge, color = cs.onSurface) },
             text = {
                 Text(
-                    "演示版不会打开微信、访问宿舍账户或发起支付。",
+                    "演示版不打开微信。\n真实版本会复制小程序链接并打开微信：粘贴到搜索框或聊天中点开「$POWER_SOURCE_NAME」即可充值（支付在微信内完成）。\n\n小程序链接：\n$POWER_MINI_PROGRAM_LINK",
                     color = cs.onSurfaceVariant,
                 )
             },
             confirmButton = { JwTextAction("知道了", onClick = { rechargeHelp = false }) },
         )
     }
+}
+
+/** 复制「空调有电了」小程序链接并尝试打开微信；返回是否成功拉起微信。 */
+internal fun openWechatForRecharge(context: Context): Pair<Boolean, Boolean> {
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    val copied = runCatching { checkNotNull(clipboard).setPrimaryClip(ClipData.newPlainText("空调有电了", POWER_MINI_PROGRAM_LINK)) }.isSuccess
+    val launch = context.packageManager.getLaunchIntentForPackage("com.tencent.mm")
+        ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+    return copied to (launch != null && runCatching { context.startActivity(launch) }.isSuccess)
 }
 
 @Composable
@@ -276,7 +271,7 @@ private fun AutoBindCard(state: PowerUiState, onPick: () -> Unit) {
                 style = CampusTheme.textStyles.footnote, color = cs.onSurfaceVariant,
             )
             Text(
-                "查询余额无需登录微信。充值需自行在微信小程序内完成。",
+                "只展示该数据源允许选择的房间。充值请在官方小程序内完成。",
                 style = CampusTheme.textStyles.footnote, color = cs.onSurfaceVariant,
             )
             if (dir.loadingCommunities) {
@@ -333,7 +328,8 @@ private fun BalanceCard(
                 when {
                     state.demo -> "演示模拟数据 · 不访问网络"
                     binding.source == MeterBinding.SOURCE_ELEPAY -> "数据来自「$POWER_SOURCE_NAME」· 系统不定时采集，非实时值"
-                    else -> "手动记录，更新后才能反映变化；不替代自动查询。"
+                    binding.source == PowerResultImport.SOURCE -> "来自你选定的小程序结果，导入时间不是电表采集时间。"
+                    else -> "以往本机记录；导入新的小程序查询结果即可更新。"
                 },
                 style = CampusTheme.textStyles.footnote, color = cs.onSurfaceVariant,
             )
@@ -374,7 +370,7 @@ private fun ReminderSection(state: PowerUiState, controller: PowerController) {
     CampusListSection(
         header = "余量提醒",
         footer = if (autoBound) "持续低位每天最多通知一次，22:30 至次日 08:00 静默。系统通知需要通知权限。"
-            else "手动模式仅在用电页提示。",
+            else "结果导入后在用电页提示，不会在后台读取小程序。",
     ) {
         if (autoBound && state.data.reminderEnabled && !allowed) {
             CampusListRow(title = "仅在应用内提示", subtitle = "系统通知或本提醒频道已关闭，点击查看设置", onClick = {
@@ -409,13 +405,13 @@ private fun ReadingsSection(state: PowerUiState, nowMs: Long, auto: Boolean, con
         footer = if (auto) {
             "余额变化时新增记录。相同余额仅更新查询时间，无法据此判断电表是否更新。"
         } else {
-            "同一读表时刻重复保存会覆盖为最新值；自动读数保留原值。"
+            "这里只显示本机保存的读数；导入时不会修改其他宿舍的历史。"
         },
     ) {
         if (state.data.readings.isEmpty()) {
             CampusListRow(
                 title = state.statusText,
-                subtitle = if (auto) "点「立即刷新」重试，或检查网络后稍后再试" else "点下方「记录读数」手动填写余量与读表时间",
+                subtitle = if (auto) "点「立即刷新」重试，或检查网络后稍后再试" else "从小程序导入包含房间与余额的本次查询结果",
             )
         } else {
             if (state.data.readings.size > 3) JwTextAction(if (expanded) "收起" else "查看全部读数", onClick = { expanded = !expanded })
@@ -438,7 +434,7 @@ private fun AdjustmentsSection(state: PowerUiState, controller: PowerController)
     ) {
         if (state.data.adjustments.isEmpty()) {
             val hint = when {
-                !(state.autoMode && state.data.binding?.source == MeterBinding.SOURCE_ELEPAY) -> "点「记录充值」手动添加入账"
+                !(state.autoMode && state.data.binding?.source == MeterBinding.SOURCE_ELEPAY) -> "本次没有可用的充值记录"
                 state.demo -> "此演示宿舍没有充值样例"
                 else -> "在微信小程序充值后会自动出现在这里"
             }
@@ -486,7 +482,7 @@ private fun RoomPickerDialog(state: PowerUiState, controller: PowerController, o
                         JwTextAction("重试", onClick = {
                             when {
                                 community == null -> controller.loadCommunities(force = true)
-                                building == null -> community?.let { controller.loadFloors(it.buildings.firstOrNull()?.id.orEmpty()) }
+                                building == null -> controller.loadCommunities(force = true)
                                 floor == null -> building?.let { controller.loadFloors(it.id) }
                                 else -> floor?.let { controller.loadRooms(it.id) }
                             }
@@ -502,6 +498,7 @@ private fun RoomPickerDialog(state: PowerUiState, controller: PowerController, o
                                 building = null
                                 floor = null
                                 room = null
+                                controller.clearDirectoryError()
                             })
                         }
                     }
@@ -514,6 +511,7 @@ private fun RoomPickerDialog(state: PowerUiState, controller: PowerController, o
                                 building = b
                                 floor = null
                                 room = null
+                                controller.clearDirectoryError()
                                 controller.loadFloors(b.id)
                             })
                         }
@@ -529,6 +527,7 @@ private fun RoomPickerDialog(state: PowerUiState, controller: PowerController, o
                                 SelectChip(f.name, floor?.id == f.id, onClick = {
                                     floor = f
                                     room = null
+                                    controller.clearDirectoryError()
                                     controller.loadRooms(f.id)
                                 })
                             }
@@ -542,7 +541,7 @@ private fun RoomPickerDialog(state: PowerUiState, controller: PowerController, o
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             dir.rooms.forEach { r ->
-                                SelectChip(r.name, room?.id == r.id, onClick = { room = r })
+                                SelectChip(r.name, room?.id == r.id, onClick = { room = r; controller.clearDirectoryError() })
                             }
                         }
                     }
@@ -585,56 +584,7 @@ private fun RoomPickerDialog(state: PowerUiState, controller: PowerController, o
     )
 }
 
-@Composable
-private fun DormSetupCard(
-    initial: MeterBinding?,
-    onCancel: (() -> Unit)?,
-    onSave: (String, String, String, String) -> Unit,
-) {
-    val cs = CampusTheme.colorScheme
-    var campus by remember { mutableStateOf(initial?.campus ?: "") }
-    var building by remember { mutableStateOf(initial?.building ?: "") }
-    var unit by remember { mutableStateOf(initial?.unit ?: "") }
-    var room by remember { mutableStateOf(initial?.room ?: "") }
-    var replacing by remember(initial) { mutableStateOf(false) }
-    CampusListCard {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (initial == null) "设置宿舍" else "更换宿舍", style = CampusTheme.textStyles.navTitle, color = cs.onSurface)
-            Text("空调表与寝室照明、校园卡余额分别记录；本功能只对应宿舍空调电表。", style = CampusTheme.textStyles.footnote, color = cs.onSurfaceVariant)
-            CampusTextField(value = campus, onValueChange = { campus = it.take(20) }, placeholder = "校区（如 新校区）", singleLine = true)
-            CampusTextField(value = building, onValueChange = { building = it.take(20) }, placeholder = "楼栋（如 学生公寓 3 号楼）", singleLine = true)
-            CampusTextField(value = unit, onValueChange = { unit = it.take(20) }, placeholder = "单元 / 楼层（选填）", singleLine = true)
-            CampusTextField(value = room, onValueChange = { room = it.take(12) }, placeholder = "宿舍号（保留前导零和字母）", singleLine = true)
-            Text(
-                "手动模式按度数记录余电与补电，不会自动更新，也不需要微信。",
-                style = CampusTheme.textStyles.footnote, color = cs.onSurfaceVariant,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CampusButton(onClick = {
-                    if (initial != null && campus.isNotBlank() && building.isNotBlank() && room.isNotBlank() &&
-                        (initial.campus != campus.trim() || initial.building != building.trim() || initial.unit != unit.trim() || initial.room != room.trim())
-                    ) replacing = true else onSave(campus, building, unit, room)
-                }, modifier = Modifier.weight(1f)) {
-                    Text(if (initial == null) "保存宿舍" else "保存更换")
-                }
-                if (onCancel != null) {
-                    Spacer(Modifier.width(8.dp))
-                    JwTextAction("取消", onClick = onCancel)
-                }
-            }
-        }
-    }
-    if (replacing) AlertDialog(
-        onDismissRequest = { replacing = false },
-        title = { Text("确认更换手动电表？") },
-        text = { Text("更换后会清除本机旧宿舍的读数与入账，无法恢复。") },
-        confirmButton = { JwTextAction("确认更换并清除", onClick = {
-            replacing = false
-            onSave(campus, building, unit, room)
-        }) },
-        dismissButton = { JwTextAction("保留原宿舍", onClick = { replacing = false }) },
-    )
-}
+
 
 @Composable
 private fun ReadingRow(reading: PowerReading, nowMs: Long, onDelete: (() -> Unit)?) {
@@ -654,6 +604,7 @@ private fun ReadingRow(reading: PowerReading, nowMs: Long, onDelete: (() -> Unit
                     when (reading.source) {
                         "auto" -> "自动获取"
                         "manual" -> "手动记录"
+                        PowerResultImport.SOURCE -> "小程序结果"
                         else -> "自动读数"
                     },
                     reading.note.takeIf { it.isNotBlank() && it != "自动获取" },
@@ -685,60 +636,4 @@ private fun AdjustmentRow(adj: PowerAdjustment, onDelete: (() -> Unit)?) {
             JwTextAction("删除", onClick = onDelete, color = cs.error)
         }
     }
-}
-
-@Composable
-private fun ValueEntryDialog(
-    title: String,
-    valuePlaceholder: String,
-    confirmLabel: String,
-    showTime: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (String, Long, String) -> Unit,
-) {
-    val cs = CampusTheme.colorScheme
-    val zone = SCHOOL_ZONE
-    var value by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var timeText by remember {
-        mutableStateOf(Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)))
-    }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = cs.surface,
-        title = { Text(title, style = CampusTheme.textStyles.titleLarge, color = cs.onSurface) },
-        text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CampusTextField(value = value, onValueChange = { value = it.take(12); error = null }, placeholder = valuePlaceholder, singleLine = true)
-                if (showTime) {
-                    CampusTextField(value = timeText, onValueChange = { timeText = it.filter { ch -> ch.isDigit() || ch == ':' }.take(5); error = null }, placeholder = "读表时间 HH:mm（今天）", singleLine = true)
-                }
-                CampusTextField(value = note, onValueChange = { note = it.take(60) }, placeholder = "备注（选填）", singleLine = true)
-                error?.let { Text(it, style = CampusTheme.textStyles.footnote, color = cs.error) }
-            }
-        },
-        confirmButton = {
-            JwTextAction(confirmLabel, onClick = {
-                if (parseMilli(value) == null) {
-                    error = "请输入有效的非负数值"
-                    return@JwTextAction
-                }
-                var at = System.currentTimeMillis()
-                if (showTime) {
-                    val parts = timeText.split(":")
-                    val h = parts.getOrNull(0)?.toIntOrNull()
-                    val m = parts.getOrNull(1)?.toIntOrNull()
-                    if (parts.size != 2 || h == null || m == null || h !in 0..23 || m !in 0..59) {
-                        error = "时间格式应为 HH:mm，例如 08:00"
-                        return@JwTextAction
-                    }
-                    val today = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
-                    at = today.atTime(LocalTime.of(h, m)).atZone(zone).toInstant().toEpochMilli()
-                }
-                onSave(value.trim(), at, note.trim())
-            })
-        },
-        dismissButton = { JwTextAction("取消", onClick = onDismiss) },
-    )
 }

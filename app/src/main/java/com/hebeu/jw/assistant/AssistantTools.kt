@@ -5,6 +5,20 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.serialization.json.*
 
+internal enum class CampusAction { CHANGES, COURSE_DUE, GAP_ROOMS }
+
+/** Explicit local intents. Never treat a request to write a task as a read-only lookup. */
+internal fun campusAction(question: String): CampusAction? {
+    val q = question.trim().trimEnd('？','?','。','！','!').replace(" ", "")
+        .removePrefix("请问").removePrefix("帮我看看").removePrefix("帮我看一下")
+    return when (q) {
+        "有什么变化", "最近有什么变化", "最近有哪些变化", "有什么教务变化", "有哪些教务变化", "教务有什么变化" -> CampusAction.CHANGES
+        "下次课什么时候交", "下次课什么时间交", "下次课什么时候交作业", "下次课要交什么", "下次上课要交什么作业" -> CampusAction.COURSE_DUE
+        "这两节哪里能自习", "这两节在哪里能自习", "这两节课哪里能自习", "这两节课去哪自习", "课间哪里可以自习" -> CampusAction.GAP_ROOMS
+        else -> null
+    }
+}
+
 /** Read-only functions exposed to a connected model. Arguments are validated before calling the repository. */
 internal object AssistantTools {
     private data class Tool(

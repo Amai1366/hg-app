@@ -80,7 +80,7 @@ private fun splitSuggestions(text: String): Pair<String, List<String>> {
 
 internal fun Answer.presentation(question: String): AnswerPresentation {
     if (draft != null) return AnswerPresentation("待确认", text)
-    if (facts.isEmpty()) return AnswerPresentation(if (notice.isNullOrBlank()) "答复" else "暂未完成查询",
+    if (facts.isEmpty()) return AnswerPresentation(if (notice.isNullOrBlank() || notice.startsWith("历史记录") || notice.contains("缓存") || notice.startsWith("本机分析")) "答复" else "暂未完成查询",
         text.takeIf(String::isNotBlank), secondary = suggestions, caution = notice)
 
     val reference = queries.firstNotNullOfOrNull { it.date }?.atStartOfDay() ?: LocalDateTime.now(com.hebeu.jw.data.model.SCHOOL_ZONE)

@@ -12,7 +12,7 @@ enum class HomeModule(val id: String, val title: String, val description: String
     QUICK("quick", "随手办", "四个可替换的快捷动作"),
     TASKS("tasks", "今天要做", "逾期与今天截止的作业待办"),
     UPCOMING("upcoming", "近期安排", "未来 7 天的考试等安排"),
-    CARD("campus_card", "校园卡", "显示最近余额，点击查看校园卡"),
+    CARD("campus_card", "校园卡", "打开官方易校园应用，不在 HUE 内显示付款码"),
     PARCELS("parcels", "待取快递", "查看已记录件数与平台代取入口"),
     POWER("power", "宿舍用电", "设置宿舍，查看余量、查询时间与估算天数"),
     NOTICES("notices", "教务通知", "最新一条教务通知"),
@@ -29,6 +29,8 @@ data class HomeLayout(
     val modules: List<String> = HomeModule.allIds,
     val hidden: Set<String> = DEFAULT_HIDDEN,
     val quickActions: List<String> = ServiceDirectory.DEFAULT_QUICK_ACTIONS,
+    val smartOrder: Boolean = true,
+    val collapseEmpty: Boolean = true,
 ) {
     fun isVisible(id: String): Boolean = id in modules && id !in hidden
     fun orderedModules(): List<HomeModule> = modules.mapNotNull { HomeModule.byId(it) }
@@ -36,7 +38,7 @@ data class HomeLayout(
 
     companion object {
         /** 教务通知默认归属学习页，不在今日首屏占位；可在编辑首页中重新显示。 */
-        val DEFAULT_HIDDEN: Set<String> = setOf(HomeModule.NOTICES.id)
+        val DEFAULT_HIDDEN: Set<String> = setOf(HomeModule.NOTICES.id, HomeModule.CARD.id)
     }
 }
 
@@ -84,7 +86,7 @@ object HomeLayoutStore {
             if (quick.size >= 4) break
             if (id !in quick) quick.add(id)
         }
-        return HomeLayout(modules, hidden, quick)
+        return raw.copy(modules = modules, hidden = hidden, quickActions = quick)
     }
 
     fun decode(raw: String?, legacyQuick: List<String>? = null): HomeLayout {
@@ -103,6 +105,10 @@ object HomeLayoutStore {
     fun save(prefs: SharedPreferences, layout: HomeLayout) {
         prefs.edit { putString(KEY, encode(layout)) }
     }
+
+    /** Restore needs an acknowledged disk write, unlike a normal layout adjustment. */
+    internal fun commitRestore(prefs: SharedPreferences, layout: HomeLayout): Boolean =
+        prefs.edit().putString(KEY, encode(layout)).commit()
 
     /** 上移 / 下移模块（替代拖拽）。 */
     fun move(layout: HomeLayout, id: String, delta: Int): HomeLayout {

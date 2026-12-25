@@ -4,6 +4,9 @@ import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hebeu.jw.AppContainer
+import com.hebeu.jw.changes.ChangeController
+import com.hebeu.jw.changes.ChangeSnapshots
+import com.hebeu.jw.changes.reliableObservation
 import com.hebeu.jw.assistant.AssistantController
 import com.hebeu.jw.assistant.CampusFacts
 import com.hebeu.jw.assistant.Draft
@@ -12,6 +15,7 @@ import com.hebeu.jw.card.CardController
 import com.hebeu.jw.data.FunctionCatalog
 import com.hebeu.jw.data.HomeLayout
 import com.hebeu.jw.data.HomeLayoutStore
+import com.hebeu.jw.data.model.ExamItem
 import com.hebeu.jw.data.model.AcademicProgress
 import com.hebeu.jw.data.model.CourseSession
 import com.hebeu.jw.data.model.EvaluationItem
@@ -40,6 +44,7 @@ import com.hebeu.jw.power.PowerUiState
 import com.hebeu.jw.schedule.Occurrence
 import com.hebeu.jw.schedule.ScheduleEdit
 import com.hebeu.jw.schedule.ScheduleResolver
+import com.hebeu.jw.todo.CourseTaskAlarms
 import com.hebeu.jw.todo.TodoItem
 import com.hebeu.jw.widget.TimetableWidgetProvider
 import java.time.LocalDate
@@ -66,6 +71,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val auth = container.auth
 
     val authState: StateFlow<AuthState> = auth.state
+    // In memory only: survives a configuration change, never an account change or a new foreground visit.
+    private var petAccount: Pair<String, Boolean>? = null
+    private val petSeen = mutableSetOf<String>()
+    internal fun foregroundPetCues(username: String, demo: Boolean): MutableSet<String> {
+        val owner = username to demo
+        if (owner != petAccount) { petSeen.clear(); petAccount = owner }
+        return petSeen
+    }
     internal val prefs get() = container.prefs
     internal val card = CardController(viewModelScope, container.cardStorage)
     val power: StateFlow<PowerUiState> get() = container.power.state
@@ -84,6 +97,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val layout: StateFlow<HomeLayout> = _layout.asStateFlow()
 
     fun saveLayout(layout: HomeLayout) {
+        if (!allowLocalWrite()) return
         val clean = HomeLayoutStore.sanitize(layout)
         HomeLayoutStore.save(container.prefs, clean)
         _layout.value = clean
@@ -99,12 +113,48 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     /** 打开「记作业」时带入的课程名；从今日 / 学习页进入时清空。 */
     private val _todoPrefillHomework = MutableStateFlow(false)
     val todoPrefillHomework = _todoPrefillHomework.asStateFlow()
+    private val _todoLesson = MutableStateFlow<Occurrence?>(null)
+    val todoLesson = _todoLesson.asStateFlow()
+    private val _todoToOpen = MutableStateFlow<String?>(null)
+    val todoToOpen = _todoToOpen.asStateFlow()
+
+    fun openTodo(id: String) {
+        _todoToOpen.value = id.takeIf { boundAccount != null && _todos.value.any { row -> row.id == id } }
+    }
+
+    /** Ignore stale or forged notification routes; a new login receives a fresh random generation. */
+    fun taskFromAlert(route: String): String? {
+        val parts = route.split('/')
+        if (parts.size != 3 || parts[0] != "todo-alert") return null
+        val (generation, id) = parts.drop(1)
+        val owner = boundAccount ?: return null
+        val auth = authState.value as? AuthState.LoggedIn ?: return null
+        if (auth.username != owner || auth.demo != boundDemo) return null
+        val alarm = container.appContext.getSharedPreferences("hue_task_reminders", android.content.Context.MODE_PRIVATE)
+        return id.takeIf {
+            generation.isNotEmpty() && alarm.getString("generation", null) == generation &&
+                alarm.getString("owner", null) == owner && alarm.getBoolean("demo", false) == boundDemo &&
+                _todos.value.singleOrNull { row -> row.id == id && !row.done && row.systemReminder } != null
+        }
+    }
+
+    fun consumeOpenTodo() { _todoToOpen.value = null }
+
+    fun requestNewTodo(occ: Occurrence) {
+        requestNewTodo(occ.name)
+        _todoLesson.value = occ
+    }
+
     fun requestNewTodo(courseName: String? = null, homework: Boolean = courseName != null) {
+        _todoLesson.value = null
+        _todoToOpen.value = null
         _todoPrefillHomework.value = homework
         _todoPrefill.value = courseName?.takeIf { it.isNotBlank() }
     }
 
     fun clearTodoPrefill() {
+        _todoLesson.value = null
+        _todoToOpen.value = null
         _todoPrefillHomework.value = false
         _todoPrefill.value = null
     }
@@ -114,7 +164,34 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val parcelSummary: StateFlow<ParcelSummary> = _parcelSummary.asStateFlow()
     private var boundAccount: String? = null
     private var boundDemo = false
-    private var bindingGeneration = 0L
+    @Volatile private var bindingGeneration = 0L
+    private val _archiveStatus = MutableStateFlow("")
+    internal val archiveStatus = _archiveStatus.asStateFlow()
+    private val _archiveBusy = MutableStateFlow(false)
+    internal val archiveBusy = _archiveBusy.asStateFlow()
+
+    /** All ordinary local edits wait while the archive transaction owns its data. */
+    internal fun allowLocalWrite(): Boolean {
+        if (!_archiveBusy.value) return true
+        android.widget.Toast.makeText(container.appContext, "正在恢复备份，请稍后再修改。", android.widget.Toast.LENGTH_SHORT).show()
+        return false
+    }
+
+    internal fun archiveOwnerMatches(owner: String, demo: Boolean): Boolean {
+        val a = authState.value as? AuthState.LoggedIn ?: return false
+        return a.username == owner && a.demo == demo && boundAccount == owner && boundDemo == demo &&
+            !_archiveBusy.value && !assistant.state.value.busy
+    }
+
+    private val changeController = ChangeController(container.appContext, viewModelScope) { owner, demo ->
+        val auth = authState.value as? AuthState.LoggedIn
+        auth?.username == owner && auth.demo == demo
+    }
+    val changes get() = changeController.feed
+    val selectedChange get() = changeController.selected
+    fun openChange(id: String) = changeController.open(id)
+    fun closeChange() = changeController.close()
+    fun markChangeRead(id: String) = changeController.markRead(id)
 
     internal val assistant = AssistantController(
         viewModelScope, container.models,
@@ -134,6 +211,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 power.value
             },
             parcels = { if (boundDemo) container.parcels.demoSummary() else container.parcels.localSummary() },
+            changeFeed = { changes.value },
+            currentTerm = { home.value.term?.key },
+            studyGap = { now -> studyRoomGap(home.value, exams.value, now.toLocalDate(), now.hour * 60 + now.minute) },
             cachedSchedule = {
                 scheduleSnapshot?.takeIf { it.term == home.value.term }?.let {
                     MakeupContext(it, home.value.currentWeek, schoolDate(System.currentTimeMillis()))
@@ -145,14 +225,45 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             user?.username == owner && user.demo == demo && owner == boundAccount && boundDemo == demo
         },
         commit = ::commitDraft,
+        allowLocalWrite = ::allowLocalWrite,
     )
 
+    internal fun notificationDrafts(lines: List<String>, today: LocalDate = schoolDate(System.currentTimeMillis())): List<Draft> {
+        val now = System.currentTimeMillis()
+        val h = home.value
+        val calendar by lazy {
+            val schedule = scheduleSnapshot
+            if (today != schoolDate(now) || schedule==null || schedule.term!=h.term || !h.courseConfirmed || h.weekEstimated ||
+                h.currentWeek==null || h.fromCache || h.courseWarning!=null || h.termWarning!=null) null
+            else com.hebeu.jw.todo.CourseTaskCalendar.build(schedule,h.currentWeek,today,scheduleEdits.value)
+        }
+        val names = scheduleSnapshot?.takeIf { it.term == h.term }?.let { current ->
+            (current.sessions + current.practical).map { it.name }
+        }.orEmpty()
+        return lines.flatMap { original ->
+            val subject = matchCourse(original,names)
+            splitCarry(original).map { line -> line to subject }
+        }.map { (line, subject) ->
+            val plain = com.hebeu.jw.assistant.AssistantRules.noticeDraft(line,today).copy(courseName = subject)
+            com.hebeu.jw.assistant.NoticeDeadline.resolveNextLesson(plain) {
+                calendar?.fromNotice(if (subject.isNotEmpty() && subject !in plain.note) "$subject ${plain.note}" else plain.note,now)
+            }
+        }
+    }
+
     private fun commitDraft(draft: Draft, context: MakeupContext?): String? {
+        if (!allowLocalWrite()) return "正在恢复备份，请稍后再修改。"
         val periods = draft.periods
         if (periods == null) {
             if (todos.value.any { !it.done && it.title == draft.title && it.dueAt == draft.dueAt }) return "已有相同待办，未重复添加。"
-            val kind = if (draft.homework) TodoItem.KIND_HOMEWORK else TodoItem.KIND_TODO
-            return if (addTodo(draft.title, kind = kind, dueAt = draft.dueAt)) null else "保存待办失败。"
+            draft.reschedule?.let { old ->
+                if (old.done || old.studyMinutes<=0 || old !in todos.value) return "原任务已变化，请重新规划。"
+                return if (updateTodo(old.copy(title=draft.title,note=draft.note,dueAt=draft.dueAt))) null else "未能调整原项。"
+            }
+            if (draft.remindMinutes != null && !CourseTaskAlarms.canNotify(container.appContext))
+                return "未获得待办通知权限，请检查提醒中心或关闭此项系统提醒。"
+            val kind = if (draft.bring) TodoItem.KIND_BRING else if (draft.homework) TodoItem.KIND_HOMEWORK else TodoItem.KIND_TODO
+            return if (addTodo(draft.title, lesson = draft.lesson, courseName = draft.lesson?.course?.name ?: draft.courseName, note = draft.note, studyMinutes = draft.studyMinutes, kind = kind, dueAt = draft.dueAt, remindMinutes = draft.remindMinutes, systemReminder = draft.remindMinutes != null)) null else "保存待办失败。"
         }
         val ctx = context ?: return "未加载当前学期课表。"
         val date = draft.date ?: return "请指定补课日期。"
@@ -166,11 +277,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private fun bindAccount(account: String?, demo: Boolean) {
         if (boundAccount == account && boundDemo == demo) return
         bindingGeneration++
+        _archiveStatus.value = ""
+        // Exit invalidates the generation; a started disk write to the old owner may still finish.
+        clearTodoPrefill()
         _parcelSummary.value = ParcelSummary()
         boundAccount = account
         boundDemo = demo
+        changeController.bind(account, demo)
         assistant.attach(account, demo)
         if (account == null) {
+            CourseTaskAlarms.clear(container.appContext)
             _todos.value = emptyList()
             _scheduleEdits.value = emptyList()
             _parcelSummary.value = ParcelSummary()
@@ -180,6 +296,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
         container.todos.seedDemoIfNeeded(account)
         _todos.value = container.todos.load(account)
+        CourseTaskAlarms.bind(container.appContext, account, demo, _todos.value)
         _scheduleEdits.value = container.scheduleEdits.load(account)
         container.power.attach(account, demo)
         refreshParcelSummary()
@@ -202,6 +319,62 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** The UI shows the exact old record; never write if account, official row or record has since changed. */
+    internal fun saveExamReminder(term: String, exam: ExamItem, expected: TodoItem?, lead: Int, system: Boolean): Boolean {
+        if (!allowLocalWrite()) return false
+        val user = authState.value as? AuthState.LoggedIn ?: return false
+        if (user.username != boundAccount || user.demo != boundDemo) return false
+        val state = exams.value
+        if (state.term?.key != term || state.fromCache || state.warning != null || state.error != null ||
+            state.loading || state.refreshing || !state.exams.contains(exam)) return false
+        val link = com.hebeu.jw.todo.ExamReminderRules.link(term,exam) ?: return false
+        val now = System.currentTimeMillis()
+        if (link.due <= now) return false
+        val match = com.hebeu.jw.todo.ExamReminderRules.match(term,exam,state.exams,_todos.value,changes.value.events)
+        if (expected != null) {
+            if ((match as? com.hebeu.jw.todo.ExamMatch.Found)?.task != expected ||
+                _todos.value.count { it.id == expected.id } != 1) return false
+            val next = com.hebeu.jw.todo.ExamReminderRules.adopt(expected,link,now) ?: return false
+            return updateTodo(next)
+        }
+        if (match != com.hebeu.jw.todo.ExamMatch.Missing || lead !in listOf(30,120,1440,10080) ||
+            link.due - lead*60000L <= now || system && !CourseTaskAlarms.canNotify(container.appContext)) return false
+        val task = TodoItem(id=container.todos.newId(),title=com.hebeu.jw.todo.ExamReminderRules.title(exam),
+            note=link.note,courseName=exam.courseName.trim().take(60),dueAt=link.due,createdAt=now,updatedAt=now,
+            remindMinutes=lead,systemReminder=system,examLink=link)
+        saveTodos(_todos.value + task)
+        return true
+    }
+
+    internal fun linkedLessonChanges(event: com.hebeu.jw.changes.ChangeEvent): List<Pair<TodoItem,com.hebeu.jw.todo.LessonLink>> {
+        val h=home.value
+        val school=scheduleSnapshot ?: return emptyList()
+        val week=h.currentWeek ?: return emptyList()
+        if (event.kind!="课程时间" || event.sourceGroup.isEmpty() || school.term.key!=event.term ||
+            h.term != school.term || !h.courseConfirmed || h.weekEstimated || h.termInfo?.termEstimated!=false ||
+            h.fromCache || h.courseWarning!=null || h.termWarning!=null || h.refreshing) return emptyList()
+        val now=System.currentTimeMillis()
+        val candidates=_todos.value.filter { task -> task.lesson?.let { link ->
+            val c=link.course
+            !task.done && link.term==event.term && c.name==event.subject && task.dueAt==link.due &&
+                ChangeSnapshots.courseGroup(c.code,c.name,c.teacher,c.className,c.group)==event.sourceGroup
+        } == true }
+        if (candidates.isEmpty()) return emptyList()
+        val cal=com.hebeu.jw.todo.CourseTaskCalendar.build(school,week,schoolDate(now),scheduleEdits.value)
+        return candidates.mapNotNull { task ->
+            val next=cal.review(task)?.proposed ?: return@mapNotNull null
+            if (next.due<=now || next.date.toString() !in event.dates || next.start!=event.start || next.end!=event.end) null
+            else task to next
+        }
+    }
+
+    internal fun applyLessonChange(event: com.hebeu.jw.changes.ChangeEvent, expected: TodoItem, next: com.hebeu.jw.todo.LessonLink): Boolean {
+        val user=authState.value as? AuthState.LoggedIn ?: return false
+        if (user.username!=boundAccount || user.demo!=boundDemo || changes.value.events.none { it.id==event.id } ||
+            _todos.value.count { it.id==expected.id } != 1 || (expected to next) !in linkedLessonChanges(event)) return false
+        return updateTodo(expected.copy(lesson=next,dueAt=next.due))
+    }
+
     fun addTodo(
         title: String,
         note: String = "",
@@ -209,24 +382,32 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         courseName: String = "",
         dueAt: Long? = null,
         remindMinutes: Int? = null,
+        lesson: com.hebeu.jw.todo.LessonLink? = null,
+        systemReminder: Boolean = false,
+        studyMinutes: Int = 0,
     ): Boolean {
+        if (!allowLocalWrite()) return false
         boundAccount ?: return false
         val clean = title.trim()
         if (clean.isEmpty()) return false
         val now = System.currentTimeMillis()
         val item = TodoItem(
             id = container.todos.newId(), title = clean.take(80), note = note.trim().take(500), kind = kind,
-            courseName = courseName.trim().take(60), dueAt = dueAt, createdAt = now, updatedAt = now, remindMinutes = remindMinutes,
+            courseName = courseName.trim().take(60), dueAt = dueAt, createdAt = now, updatedAt = now, remindMinutes = remindMinutes, lesson = lesson, systemReminder = systemReminder, studyMinutes = studyMinutes,
         )
         saveTodos(_todos.value + item)
         return true
     }
 
-    fun updateTodo(item: TodoItem) {
+    fun updateTodo(item: TodoItem): Boolean {
+        if (!allowLocalWrite()) return false
+        if (boundAccount == null || _todos.value.none { it.id == item.id }) return false
         saveTodos(_todos.value.map { if (it.id == item.id) item.copy(updatedAt = System.currentTimeMillis()) else it })
+        return true
     }
 
     fun toggleTodo(id: String) {
+        if (!allowLocalWrite()) return
         val now = System.currentTimeMillis()
         saveTodos(_todos.value.map {
             if (it.id != id) it else it.copy(done = !it.done, doneAt = if (it.done) null else now, updatedAt = now)
@@ -234,13 +415,101 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun deleteTodo(id: String) {
+        if (!allowLocalWrite()) return
         saveTodos(_todos.value.filterNot { it.id == id })
+    }
+
+    internal fun clearArchiveStatus() { if (!_archiveBusy.value) _archiveStatus.value = "" }
+
+    // Confirmation is owned by the ViewModel, not a transient file-picker/dialog composition.
+    internal fun restoreArchive(data: PersonalArchive) {
+        if (_archiveBusy.value) return
+        val gen = bindingGeneration
+        fun current(): Boolean {
+            val loggedIn = authState.value as? AuthState.LoggedIn ?: return false
+            return gen == bindingGeneration && data.owner == loggedIn.username && data.demo == loggedIn.demo
+        }
+        if (!current() || boundAccount != data.owner || boundDemo != data.demo || assistant.state.value.busy) {
+            _archiveStatus.value = "账号已变化或助手正在工作；请重新打开备份，尚未开始恢复。"
+            return
+        }
+        if (runCatching { data.verify(data.owner, data.demo) }.isFailure) {
+            _archiveStatus.value = "备份内容无法验证；未开始恢复。"
+            return
+        }
+        _archiveBusy.value = true
+        _archiveStatus.value = "正在写入备份，请勿退出账号…"
+        viewModelScope.launch {
+            try {
+                suspend fun write(commit: () -> Boolean) {
+                    check(withContext(Dispatchers.IO) { current() && commit() })
+                    check(current())
+                }
+                val writes = buildList {
+                    // Test the asynchronous secure store first; if it fails, ordinary data stays untouched.
+                    if (data.notes != null || data.memory != null) {
+                        val label = listOfNotNull("课程资料".takeIf { data.notes != null },
+                            "AI 记忆与偏好".takeIf { data.memory != null }).joinToString("及")
+                        add(ArchiveWrite(label) {
+                            assistant.restoreDesk(data.owner, data.demo) { desk -> desk.copy(
+                                notes = data.notes ?: desk.notes, memory = data.memory ?: desk.memory,
+                                tone = if (data.memory != null) data.tone else desk.tone,
+                                pace = if (data.memory != null) data.pace else desk.pace) }
+                        })
+                    }
+                    data.tasks?.let { original -> add(ArchiveWrite("待办") {
+                        val safe = original.map { it.copy(systemReminder = false) }
+                        write { container.todos.commitRestore(data.owner, safe) }
+                        publishTodos(data.owner, safe)
+                    }) }
+                    data.edits?.let { edits -> add(ArchiveWrite("本地调课与补课") {
+                        write { container.scheduleEdits.commitRestore(data.owner, edits) }
+                        publishEdits(edits)
+                    }) }
+                    data.names?.let { names -> add(ArchiveWrite("伙伴昵称与位置") {
+                        write { com.hebeu.jw.ui.pet.commitPetRestore(prefs, data.owner, data.demo, names,
+                            com.hebeu.jw.ui.pet.PetPerch(data.x, data.y)) }
+                    }) }
+                    data.layout?.let { layout -> add(ArchiveWrite("首页布局") {
+                        val clean = HomeLayoutStore.sanitize(layout)
+                        // The layout is a device-wide preference. Do not suspend between owner
+                        // checking and its small synchronous write, so another bound account cannot edit it.
+                        check(current() && HomeLayoutStore.commitRestore(prefs, clean))
+                        check(current())
+                        _layout.value = clean
+                    }) }
+                }
+                val receipt = restoreParts(writes, ::current)
+                if (current()) _archiveStatus.value = receipt.message
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                if (current()) _archiveStatus.value = "恢复未完成，请核对所选类别并保留原备份。"
+            } finally {
+                // Only one archive restore can run; retain the lock across account changes until
+                // any already-started disk write has settled. Old-account UI results remain invalid.
+                try {
+                    if (gen != bindingGeneration && boundAccount == data.owner && boundDemo == data.demo) {
+                        val a = authState.value as? AuthState.LoggedIn
+                        if (a?.username == data.owner && a.demo == data.demo) {
+                            if (data.tasks != null) runCatching { publishTodos(data.owner, container.todos.load(data.owner)) }
+                            if (data.edits != null) runCatching { publishEdits(container.scheduleEdits.load(data.owner)) }
+                        }
+                    }
+                } finally { _archiveBusy.value = false }
+            }
+        }
     }
 
     private fun saveTodos(items: List<TodoItem>) {
         val account = boundAccount ?: return
         container.todos.save(account, items)
+        publishTodos(account, items)
+    }
+
+    private fun publishTodos(account: String, items: List<TodoItem>) {
         _todos.value = items
+        scheduleSnapshot?.let(::saveCurrentSnapshot)
+        CourseTaskAlarms.sync(container.appContext, account, boundDemo, items)
     }
 
     // ------------------------------------------------------------------ 课表本地调整
@@ -248,6 +517,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private fun newEditId(): String = "edit-" + java.util.UUID.randomUUID().toString().take(12)
 
     fun moveOccurrence(occ: Occurrence, newDate: LocalDate, newStart: Int, newEnd: Int, room: String? = null): String? {
+        if (!allowLocalWrite()) return "正在恢复备份，请稍后再修改。"
         boundAccount ?: return "未登录"
         val term = _timetable.value.term ?: return "课表未加载"
         val schedule = _timetable.value.schedule ?: return "课表未加载"
@@ -273,6 +543,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun cancelOccurrence(occ: Occurrence) {
+        if (!allowLocalWrite()) return
         val term = _timetable.value.term ?: return
         val existing = _scheduleEdits.value
         val next = if (occ.source == Occurrence.SOURCE_MAKEUP && occ.editId != null) {
@@ -296,6 +567,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         schedule: ScheduleData, week: Int?, today: LocalDate, name: String, teacher: String,
         room: String, date: LocalDate, start: Int, end: Int,
     ): String? {
+        if (!allowLocalWrite()) return "正在恢复备份，请稍后再修改。"
         if (name.trim().isEmpty()) return "请填写课程名称"
         ScheduleResolver.validate(schedule, week, today, date, start, end)
             ?.let { return it }
@@ -306,10 +578,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun undoEdit(id: String) {
+        if (!allowLocalWrite()) return
         saveEdits(_scheduleEdits.value.map { if (it.id == id) it.copy(undone = true) else it })
     }
 
     fun restoreEdit(id: String) {
+        if (!allowLocalWrite()) return
         val target = _scheduleEdits.value.firstOrNull { it.id == id } ?: return
         val next = _scheduleEdits.value.map { e ->
             val conflict = e.id != id && !e.undone && e.termKey == target.termKey &&
@@ -328,6 +602,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private fun saveEdits(next: List<ScheduleEdit>) {
         val account = boundAccount ?: return
         container.scheduleEdits.save(account, next)
+        publishEdits(next)
+    }
+
+    private fun publishEdits(next: List<ScheduleEdit>) {
         _scheduleEdits.value = next
         recomputeEffective()
         updateHomeClock()
@@ -470,7 +748,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val info = loadCurrentTerms(force)
                 val term = info.current
                 coroutineScope {
-                    launch { publishSchedule(term, repo.getSchedule(term, forceSchedule)) }
+                    launch { fetchAndPublishSchedule(term, forceSchedule) }
                     launch { fetchExams(term, force) }
                 }
             } finally {
@@ -480,6 +758,23 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private suspend fun loadCurrentTerms(force: Boolean): TermInfo {
+        if (!isDemo() && _home.value.term == null) {
+            repo.previewTerm()?.let { cached ->
+                val term = cached.data.current
+                val info = cached.data.copy(weekAsOf = schoolDate(cached.updatedAt),weekEstimated = true)
+                val course = repo.previewSchedule(term)
+                if (course != null && _home.value.term == null) {
+                    scheduleSnapshot = course.data
+                    _home.update { it.copy(term = term,termInfo = info,loading = false,refreshing = true,
+                        fromCache = true,courseWarning = course.warning,updatedAt = course.updatedAt) }
+                    updateHomeClock()
+                }
+                repo.previewExams(term)?.let { prior ->
+                    if (_exams.value.term == null) _exams.value = ExamsUiState(term = term,exams = prior.data,
+                        loading = false,refreshing = true,fromCache = true,warning = prior.warning,updatedAt = prior.updatedAt)
+                }
+            }
+        }
         val result = repo.getTerms(force) as? LoadResult.Ok
         val fallback = Term.heuristic()
         val info = result?.data ?: TermInfo(listOf(fallback), fallback, termEstimated = true)
@@ -546,6 +841,25 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private var menuCheckedAt = 0L
+
+    private suspend fun fetchAndPublishSchedule(term: Term, force: Boolean): LoadResult<ScheduleData> {
+        val ticket=changeController.start("课程:" + term.key)
+        val result=repo.getSchedule(term,force)
+        val home=_home.value
+        val info=home.termInfo
+        val demo=ticket?.demo==true
+        if (result is LoadResult.Ok && reliableObservation(result,demo) && info!=null && term==info.current &&
+            home.termWarning==null && !info.termEstimated && !info.weekEstimated && info.currentWeek?.let { it in 1..30 }==true) {
+            val day=info.weekAsOf ?: schoolDate(System.currentTimeMillis())
+            val monday=weekMonday(term,1,info.currentWeek,day)
+            val at=if(demo) System.currentTimeMillis() else result.updatedAt
+            changeController.observe(ticket,at) {
+                if (_home.value.term==term) ChangeSnapshots.schedule(result.data,monday) else null
+            }
+        }
+        publishSchedule(term,result)
+        return result
+    }
 
     private fun publishSchedule(term: Term, result: LoadResult<ScheduleData>) {
         if (_home.value.term == term) {
@@ -616,10 +930,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     loading = !same && shared == null, error = null, currentWeek = currentWeek,
                     weekEstimated = term == info.current && (info.currentWeek == null || info.weekEstimated), selectedWeek = weekByTerm[term.key] ?: defaultWeek,
                     updatedAt = if (same) it.updatedAt else if (shared != null) _home.value.updatedAt else 0,
-                    warning = if (same) it.warning else null, demo = isDemo(),
+                    fromCache = if (same) it.fromCache else shared != null && _home.value.fromCache,
+                    warning = if (same) it.warning else if (shared != null) _home.value.courseWarning else null, demo = isDemo(),
                 )
             }
-            publishSchedule(term, repo.getSchedule(term, force))
+            fetchAndPublishSchedule(term, force)
         }
     }
 
@@ -661,7 +976,18 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             _grades.update {
                 it.copy(loading = it.grades.isEmpty(), refreshing = it.grades.isNotEmpty(), error = if (it.grades.isEmpty()) null else it.error)
             }
-            when (val res = repo.getGrades(force)) {
+            if (!isDemo() && _grades.value.grades.isEmpty()) repo.previewGrades()?.let { prior ->
+                _grades.update { it.copy(grades = prior.data,fromCache = true,warning = prior.warning,
+                    updatedAt = prior.updatedAt,loading = false,refreshing = true) }
+            }
+            val changeTicket=changeController.start("成绩")
+            val res=repo.getGrades(force)
+            if(res is LoadResult.Ok && reliableObservation(res,changeTicket?.demo==true)) {
+                changeController.observe(changeTicket,if(changeTicket?.demo==true) System.currentTimeMillis() else res.updatedAt) {
+                    ChangeSnapshots.grades(res.data)
+                }
+            }
+            when (res) {
                 is LoadResult.Ok -> _grades.update {
                     it.copy(
                         loading = false, refreshing = false, grades = res.data, error = null,
@@ -687,6 +1013,20 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val exams: StateFlow<ExamsUiState> = _exams.asStateFlow()
     private var examsJob: Job? = null
 
+    internal fun currentAcademicConflicts(): List<com.hebeu.jw.changes.AcademicConflict> {
+        val home=_home.value
+        val exams=_exams.value
+        val info=home.termInfo ?: return emptyList()
+        val schedule=scheduleSnapshot ?: return emptyList()
+        val week=info.currentWeek ?: return emptyList()
+        val now=java.time.LocalDateTime.now(com.hebeu.jw.data.model.SCHOOL_ZONE)
+        val today=now.toLocalDate()
+        if (!home.courseConfirmed || info.weekEstimated || info.termEstimated || schedule.term!=info.current ||
+            exams.term!=info.current || exams.warning!=null || exams.error!=null ||
+            (!isDemo() && (exams.updatedAt<=0 || schoolDate(exams.updatedAt)!=today))) return emptyList()
+        return com.hebeu.jw.changes.academicConflicts(schedule,exams.exams,_scheduleEdits.value,info.weekAsOf ?: today,week,now)
+    }
+
     private var examsForced = false
 
     fun ensureExamsLoaded(force: Boolean = false) {
@@ -707,7 +1047,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         _exams.update {
             if (it.term == term) it.copy(refreshing = true) else ExamsUiState(term = term)
         }
+        val changeTicket=changeController.start("考试:" + term.key)
         val result = repo.getExams(term, force)
+        if(result is LoadResult.Ok && reliableObservation(result,changeTicket?.demo==true) &&
+            _home.value.termInfo?.termEstimated==false && _home.value.termWarning==null && _home.value.term==term) {
+            changeController.observe(changeTicket,if(changeTicket?.demo==true) System.currentTimeMillis() else result.updatedAt) {
+                if (_home.value.term==term) ChangeSnapshots.exams(term,result.data) else null
+            }
+        }
         _exams.update {
             if (it.term != term) it else when (result) {
                 is LoadResult.Ok -> it.copy(loading = false, refreshing = false, exams = result.data,
@@ -738,8 +1085,19 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val evaluations = evaluationsLoader.state
     fun loadEvaluations(force: Boolean = false) = evaluationsLoader.load(force)
 
+    private suspend fun fetchNoticesForChanges(force: Boolean): LoadResult<List<NoticeItem>> {
+        val t=changeController.start("公告:recent100")
+        val result=repo.getNotices(force)
+        if(result is LoadResult.Ok && reliableObservation(result,t?.demo==true)) {
+            changeController.observe(t,if(t?.demo==true) System.currentTimeMillis() else result.updatedAt) {
+                ChangeSnapshots.notices(result.data,t?.demo==true)
+            }
+        }
+        return result
+    }
+
     private val noticesLoader = ResourceLoader<List<NoticeItem>>(
-        emptyList(), RefreshInterval.TIME_SENSITIVE, ::launchAccount, repo::getNotices,
+        emptyList(), RefreshInterval.TIME_SENSITIVE, ::launchAccount, ::fetchNoticesForChanges,
     )
     val notices = noticesLoader.state
     fun loadNotices(force: Boolean = false) = noticesLoader.load(force)
@@ -931,6 +1289,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     // ------------------------------------------------------------------ 设置 / 账号
 
     fun logout() {
+        CourseTaskAlarms.clear(container.appContext)
         container.power.attach(null)
         card.attach(null)
         // 退出后重新登录默认从「今日」开始，不沿用上一个账号停留的主页面
@@ -954,6 +1313,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun clearCache(onDone: (Int, Pair<Int, Long>) -> Unit) {
         viewModelScope.launch {
+            changeController.clearAll()
             val n = withContext(Dispatchers.IO) { container.cache.clear() }
             resetAccountUi()
             onDone(n, cacheInfo())
@@ -1006,6 +1366,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun classReminderLastSync(): Long = container.reminders.lastSyncAt
     fun hasClassReminderSnapshot(): Boolean = container.reminders.hasSnapshot()
     fun canScheduleExactReminders(): Boolean = container.reminders.canScheduleExactAlarms()
+    fun testNotification() = container.reminders.testNotification()
     fun classNotificationsAvailable(): Boolean = container.reminders.notificationsAvailable()
 
     private fun saveCurrentSnapshot(schedule: ScheduleData) {
@@ -1013,7 +1374,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         if (schedule.term != state.term || (state.updatedAt <= 0 && !isDemo())) return
         val week = state.currentWeek ?: return
         container.reminders.saveSnapshot(schedule, schedule.term, week,
-            state.updatedAt, state.weekEstimated || state.termInfo?.termEstimated != false, _scheduleEdits.value)
+            state.updatedAt, state.weekEstimated || state.termInfo?.termEstimated != false, _scheduleEdits.value,
+            _todos.value.filter { !it.done && it.studyMinutes>0 }.mapNotNull { it.dueAt?.let { at -> schoolDate(at).toEpochDay() } })
     }
 
     fun hasCurrentWidgetSnapshot(): Boolean = ScheduleSnapshotStore.load(prefs)?.let {
@@ -1028,8 +1390,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
         try {
             val term = loadCurrentTerms(force).current
-            val result = repo.getSchedule(term, force)
-            publishSchedule(term, result)
+            val result = fetchAndPublishSchedule(term, force)
             val snapshot = ScheduleSnapshotStore.load(prefs)
             val today = schoolDate(System.currentTimeMillis())
             if (force && result is LoadResult.Ok) {
